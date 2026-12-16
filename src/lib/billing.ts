@@ -208,6 +208,26 @@ export async function paddleCancelSubscription(
   });
 }
 
+/**
+ * Clear a pending scheduled change (e.g. a scheduled cancellation) so the
+ * subscription can be changed again — required before converting a
+ * scheduled cancel into an immediate one when Paddle locks the
+ * subscription with subscription_locked_pending_changes.
+ */
+export async function paddleClearScheduledChange(subscriptionId: string) {
+  if (!isPaddleSubscriptionId(subscriptionId)) {
+    throw new PaddleApiError(
+      0,
+      "invalid_subscription_id",
+      "Stored externalId is not a Paddle subscription id"
+    );
+  }
+  return paddleRequest(`/subscriptions/${subscriptionId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ scheduled_change: null }),
+  });
+}
+
 export async function paddleGetSubscription(subscriptionId: string) {
   return paddleRequest(`/subscriptions/${subscriptionId}`);
 }

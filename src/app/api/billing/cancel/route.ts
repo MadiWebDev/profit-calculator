@@ -3,10 +3,14 @@ import { withRateLimit } from "@/lib/rate-limit";
 import { auth } from "@/lib/auth";
 import {
   paddleCancelSubscription,
+  paddleClearScheduledChange,
   paddleGetSubscription,
   paddleListCustomerSubscriptions,
 } from "@/lib/billing";
-import { cancelSubscriptionFlow } from "@/lib/cancel-subscription";
+import {
+  cancelSubscriptionFlow,
+  parseCancelEffectiveFrom,
+} from "@/lib/cancel-subscription";
 import { connectDB } from "@/lib/db";
 import SubscriptionModel from "@/models/Subscription";
 import TeamModel from "@/models/Team";
@@ -20,6 +24,26 @@ export async function POST(req: Request) {
   if (rl) return rl;
   const session = await auth();
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  // Optional body { effectiveFrom: "immediately" | "next_billing_period" };
+  // no body keeps the original period-end behaviour.
+  const rawBody = await req.text().catch(() => "");
+  let parsedBody: unknown = null;
+  if (rawBody.trim()) {
+    try {
+      parsedBody = JSON.parse(rawBody);
+    } catch {
+      return NextResponse.json(
+        { error: 'Request body must be JSON like {"effectiveFrom":"immediately"}.' },
+        { status: 400 }
+      );
+    }
+  }
+  const timing = parseCancelEffectiveFrom(parsedBody);
+  if (!timing.ok) {
+    return NextResponse.json({ error: timing.error }, { status: 400 });
+  }
+  const effectiveFrom = timing.effectiveFrom;
 
   try {
     await connectDB();
@@ -55,7 +79,9 @@ export async function POST(req: Request) {
         getSubscription: paddleGetSubscription,
         cancelSubscription: paddleCancelSubscription,
         listCustomerSubscriptions: paddleListCustomerSubscriptions,
-      }
+        clearScheduledChange: paddleClearScheduledChange,
+      },
+      effectiveFrom
     );
 
     if (outcome.paddleError) {
@@ -88,7 +114,7 @@ export async function POST(req: Request) {
         teamId: new mongoose.Types.ObjectId(teamId),
         userId: new mongoose.Types.ObjectId(session.user.id as string),
         action: "subscription.cancelled",
-        description: `Subscription cancelled via settings (plan: ${sub.plan}, interval: ${sub.interval})`,
+        description: `Subscription cancelled via settings (plan: ${sub.plan}, interval: ${sub.interval}, effective: ${effectiveFrom})`,
       });
     }
 

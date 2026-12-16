@@ -11,11 +11,13 @@ import {
   PaddleApiError,
   isPaddleSubscriptionId,
   paddleCancelSubscription,
+  paddleClearScheduledChange,
   resolvePaddleEnvironment,
   paddleApiBase,
 } from "@/lib/billing";
 import {
   cancelSubscriptionFlow,
+  parseCancelEffectiveFrom,
   type CancelDeps,
   type CancelSubRecord,
 } from "@/lib/cancel-subscription";
@@ -37,6 +39,7 @@ function deps(overrides: Partial<CancelDeps> = {}): CancelDeps {
       },
     })),
     listCustomerSubscriptions: vi.fn(async () => []),
+    clearScheduledChange: vi.fn(async () => ({ data: liveSub })),
     ...overrides,
   };
 }
@@ -106,6 +109,19 @@ describe("paddleCancelSubscription request shape", () => {
     expect((init.headers as Record<string, string>).Authorization).toBe(
       "Bearer pdl_live_apikey_test"
     );
+  });
+
+  it("PATCHes scheduled_change null to clear a pending change", async () => {
+    const fetchSpy = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ data: liveSub }),
+    }));
+    vi.stubGlobal("fetch", fetchSpy);
+    await paddleClearScheduledChange("sub_01abc");
+    const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.paddle.com/subscriptions/sub_01abc");
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body as string)).toEqual({ scheduled_change: null });
   });
 
   it("preserves Paddle status + error code on failure", async () => {
@@ -309,5 +325,159 @@ describe("cancelSubscriptionFlow", () => {
     expect(out.httpStatus).toBe(502);
     expect(String(out.body.error)).toContain("being renewed");
     expect(out.patch).toEqual({});
+  });
+});
+
+describe("parseCancelEffectiveFrom", () => {
+  it("defaults to next_billing_period with no body", () => {
+    expect(parseCancelEffectiveFrom(null)).toEqual({
+      ok: true,
+      effectiveFrom: "next_billing_period",
+    });
+    expect(parseCancelEffectiveFrom({})).toEqual({
+      ok: true,
+      effectiveFrom: "next_billing_period",
+    });
+  });
+
+  it("accepts both timings and rejects anything else", () => {
+    expect(parseCancelEffectiveFrom({ effectiveFrom: "immediately" })).toEqual({
+      ok: true,
+      effectiveFrom: "immediately",
+    });
+    expect(parseCancelEffectiveFrom({ effectiveFrom: "next_billing_period" })).toEqual({
+      ok: true,
+      effectiveFrom: "next_billing_period",
+    });
+    const bad = parseCancelEffectiveFrom({ effectiveFrom: "now" });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toContain("effectiveFrom");
+    expect(parseCancelEffectiveFrom("immediately").ok).toBe(false);
+  });
+});
+
+describe("cancelSubscriptionFlow — immediately", () => {
+  it("cancels a real paid subscription immediately and downgrades to Free", async () => {
+    const d = deps({
+      cancelSubscription: vi.fn(async () => ({ data: { ...liveSub, status: "canceled" } })),
+    });
+    const out = await cancelSubscriptionFlow(record(), d, "immediately");
+    expect(d.cancelSubscription).toHaveBeenCalledWith("sub_01abc", "immediately");
+    expect(out.httpStatus).toBe(200);
+    expect(out.body.success).toBe(true);
+    expect(out.body.status).toBe("cancelled");
+    expect(out.body.cancelAtPeriodEnd).toBe(false);
+    expect(String(out.body.message)).toContain("cancelled immediately");
+    expect(out.patch.status).toBe("cancelled");
+    expect(out.patch.cancelAtPeriodEnd).toBe(false);
+    expect(out.downgradeToFree).toBe(true);
+    expect(out.audit).toBe(true);
+  });
+
+  it("converts an already-scheduled cancellation to immediate (not idempotent success)", async () => {
+    const d = deps({
+      getSubscription: vi.fn(async () => ({
+        data: {
+          ...liveSub,
+          scheduled_change: { action: "cancel", effective_at: "2027-01-15T00:00:00Z" },
+        },
+      })),
+      cancelSubscription: vi.fn(async () => ({ data: { ...liveSub, status: "canceled" } })),
+    });
+    const out = await cancelSubscriptionFlow(
+      record({ cancelAtPeriodEnd: true, currentPeriodEnd: "2027-01-15T00:00:00Z" }),
+      d,
+      "immediately"
+    );
+    expect(out.httpStatus).toBe(200);
+    expect(out.body.alreadyScheduled).toBeUndefined();
+    expect(out.body.status).toBe("cancelled");
+    expect(out.patch.cancelAtPeriodEnd).toBe(false);
+    expect(out.downgradeToFree).toBe(true);
+    expect(d.cancelSubscription).toHaveBeenCalledWith("sub_01abc", "immediately");
+  });
+
+  it("clears the scheduled change and retries once when Paddle locks pending changes", async () => {
+    const order: string[] = [];
+    let cancelCalls = 0;
+    const d = deps({
+      getSubscription: vi.fn(async () => ({
+        data: {
+          ...liveSub,
+          scheduled_change: { action: "cancel", effective_at: "2027-01-15T00:00:00Z" },
+        },
+      })),
+      cancelSubscription: vi.fn(async () => {
+        order.push("cancel");
+        cancelCalls += 1;
+        if (cancelCalls === 1) {
+          throw new PaddleApiError(400, "subscription_locked_pending_changes", "pending");
+        }
+        return { data: { ...liveSub, status: "canceled" } };
+      }),
+      clearScheduledChange: vi.fn(async () => {
+        order.push("clear");
+        return { data: liveSub };
+      }),
+    });
+    const out = await cancelSubscriptionFlow(
+      record({ cancelAtPeriodEnd: true, currentPeriodEnd: "2027-01-15T00:00:00Z" }),
+      d,
+      "immediately"
+    );
+    expect(order).toEqual(["cancel", "clear", "cancel"]);
+    expect(d.clearScheduledChange).toHaveBeenCalledWith("sub_01abc");
+    expect(d.cancelSubscription).toHaveBeenCalledTimes(2);
+    expect(out.httpStatus).toBe(200);
+    expect(out.body.status).toBe("cancelled");
+    expect(out.downgradeToFree).toBe(true);
+  });
+
+  it("ends a local-only record immediately with an honest message", async () => {
+    const d = deps({ listCustomerSubscriptions: vi.fn(async () => []) });
+    const out = await cancelSubscriptionFlow(
+      record({ externalId: "txn_01abc" }),
+      d,
+      "immediately"
+    );
+    expect(out.httpStatus).toBe(200);
+    expect(out.body.localOnly).toBe(true);
+    expect(out.body.status).toBe("cancelled");
+    expect(String(out.body.message)).toContain("ended now");
+    expect(out.patch.status).toBe("cancelled");
+    expect(out.downgradeToFree).toBe(true);
+    expect(d.cancelSubscription).not.toHaveBeenCalled();
+  });
+
+  it("repairs a txn_ externalId and cancels the real subscription immediately", async () => {
+    const d = deps({
+      listCustomerSubscriptions: vi.fn(async () => [liveSub]),
+      cancelSubscription: vi.fn(async () => ({ data: { ...liveSub, status: "canceled" } })),
+    });
+    const out = await cancelSubscriptionFlow(
+      record({ externalId: "txn_01abc" }),
+      d,
+      "immediately"
+    );
+    expect(out.httpStatus).toBe(200);
+    expect(out.patch.externalId).toBe("sub_01abc");
+    expect(out.patch.status).toBe("cancelled");
+    expect(d.cancelSubscription).toHaveBeenCalledWith("sub_01abc", "immediately");
+  });
+
+  it("already-scheduled + immediate + Paddle auth failure is a 502, state untouched", async () => {
+    const d = deps({
+      getSubscription: vi.fn(async () => {
+        throw new PaddleApiError(401, "authentication_malformed", "bad key");
+      }),
+    });
+    const out = await cancelSubscriptionFlow(
+      record({ cancelAtPeriodEnd: true }),
+      d,
+      "immediately"
+    );
+    expect(out.httpStatus).toBe(502);
+    expect(out.patch).toEqual({});
+    expect(out.downgradeToFree).toBe(false);
   });
 });

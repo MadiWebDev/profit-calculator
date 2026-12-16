@@ -110,3 +110,26 @@ No change is required for this fix to work. Worth confirming once:
    available, rather than canceling a live paid subscription blindly. The
    owner's own click on the affected account is the final proof for that
    account.
+
+## Cancel immediately (no scheduling)
+
+Cancelling now offers two choices in **Settings → Billing & Plan**:
+
+- **At end of billing period (recommended)** — the original behaviour.
+  Access continues until the period ends, then the plan moves to Free.
+- **Immediately** — access ends right now and the plan moves to Free at
+  once. Paddle gives no refund or credit for unused time, and any unpaid
+  transactions are cancelled.
+
+If a cancellation is already scheduled, the plan card shows an
+**"End now instead"** button that converts it to an immediate cancel
+(after a confirmation that spells out access ends now, no refund, and it
+cannot be undone). Behind the scenes, if Paddle locks the subscription
+because of the pending scheduled change, the app clears that scheduled
+change and retries the immediate cancel once — the user just sees the
+result: "Subscription cancelled immediately. Your access has ended and
+no further charges will be made."
+
+The API is `POST /api/billing/cancel` with an optional JSON body
+`{"effectiveFrom": "immediately"}` or `{"effectiveFrom": "next_billing_period"}`.
+No body means period-end, as before; an invalid value returns a clear 400.
