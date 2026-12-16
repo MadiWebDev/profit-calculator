@@ -4,6 +4,7 @@ import { connectDB } from "@/lib/db";
 import ApiKeyModel from "@/models/ApiKey";
 import { ApiKeysClient } from "./ApiKeysClient";
 import type { UserRole, UserPlan } from "@/components/dashboard/RoleContext";
+import { getAccountStatus } from "@/lib/trial";
 
 async function getApiKeys(teamId: string) {
   await connectDB();
@@ -33,7 +34,11 @@ export default async function ApiKeysPage() {
   // Hard gate: owner only
   if (!user.teamId) redirect("/onboarding");
 
-  const keys = await getApiKeys(user.teamId);
+  const [keys, accountStatus] = await Promise.all([
+    getApiKeys(user.teamId),
+    getAccountStatus(user.teamId),
+  ]);
 
-  return <ApiKeysClient keys={keys} plan={user.plan ?? "free"} />;
+  // Fresh effective plan, not the JWT claim (stale after cancellation).
+  return <ApiKeysClient keys={keys} plan={accountStatus.plan as UserPlan} />;
 }

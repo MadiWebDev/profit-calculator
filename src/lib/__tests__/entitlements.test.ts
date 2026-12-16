@@ -98,14 +98,50 @@ describe("getEffectivePlan", () => {
     expect(eff.plan).toBe("free");
   });
 
-  it("cancelled with future period end → plan until period end", async () => {
+  it("cancelled immediately (future period end, not scheduled) → free NOW", async () => {
+    // The production leak: immediate cancel left currentPeriodEnd in
+    // the future and Starter limits kept applying until that date.
+    const team = await makeTeam();
+    await makeSub(team._id, {
+      plan: "starter",
+      status: "cancelled",
+      cancelAtPeriodEnd: false,
+      currentPeriodEnd: new Date(Date.now() + 30 * 86400000),
+    });
+    const eff = await getEffectivePlan(team._id.toString());
+    expect(eff.plan).toBe("free");
+    expect(eff.source).toBe("free");
+  });
+
+  it("cancelled with scheduled future end → plan until that date", async () => {
     const team = await makeTeam();
     await makeSub(team._id, {
       plan: "pro",
       status: "cancelled",
+      cancelAtPeriodEnd: true,
       currentPeriodEnd: new Date(Date.now() + 5 * 86400000),
     });
     expect((await getEffectivePlan(team._id.toString())).plan).toBe("pro");
+  });
+
+  it("active with scheduled cancel in future → plan; date passed → free", async () => {
+    const team = await makeTeam();
+    await makeSub(team._id, {
+      plan: "growth",
+      status: "active",
+      cancelAtPeriodEnd: true,
+      currentPeriodEnd: new Date(Date.now() + 5 * 86400000),
+    });
+    expect((await getEffectivePlan(team._id.toString())).plan).toBe("growth");
+
+    const team2 = await makeTeam();
+    await makeSub(team2._id, {
+      plan: "growth",
+      status: "active",
+      cancelAtPeriodEnd: true,
+      currentPeriodEnd: new Date(Date.now() - 86400000),
+    });
+    expect((await getEffectivePlan(team2._id.toString())).plan).toBe("free");
   });
 
   it("cancelled with past period end → free", async () => {

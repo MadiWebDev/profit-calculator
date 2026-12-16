@@ -370,6 +370,11 @@ describe("cancelSubscriptionFlow — immediately", () => {
     expect(String(out.body.message)).toContain("cancelled immediately");
     expect(out.patch.status).toBe("cancelled");
     expect(out.patch.cancelAtPeriodEnd).toBe(false);
+    // Record must be truthful: period ends now, not at the old future
+    // billing-period end (that future date kept granting paid access).
+    const patchEnd = out.patch.currentPeriodEnd as Date;
+    expect(patchEnd).toBeInstanceOf(Date);
+    expect(Math.abs(patchEnd.getTime() - Date.now())).toBeLessThan(60_000);
     expect(out.downgradeToFree).toBe(true);
     expect(out.audit).toBe(true);
   });

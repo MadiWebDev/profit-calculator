@@ -131,6 +131,7 @@ function alreadyScheduled(sub: CancelSubRecord, effectiveAt?: string): CancelOut
 }
 
 function alreadyCanceled(patch: Record<string, unknown> = {}): CancelOutcome {
+  const endedAt = new Date();
   return {
     httpStatus: 200,
     body: {
@@ -138,14 +139,19 @@ function alreadyCanceled(patch: Record<string, unknown> = {}): CancelOutcome {
       alreadyCanceled: true,
       status: "cancelled",
       cancelAtPeriodEnd: false,
+      currentPeriodEnd: endedAt.toISOString(),
       message: "Your subscription is already canceled. No further charges will be made.",
     },
     patch: {
       // Caller patch first (id repair etc.): the ended state must win
-      // over a recovered record's pre-cancel status ("active").
+      // over a recovered record's pre-cancel status ("active") — and
+      // over any recovered future billing-period end: an ended
+      // subscription's period ends now, so the record itself never
+      // claims paid access into the future.
       ...patch,
       status: "cancelled",
-      cancelledAt: new Date(),
+      cancelledAt: endedAt,
+      currentPeriodEnd: endedAt,
       cancelAtPeriodEnd: false,
       scheduledChangeAction: null,
       scheduledChangeAt: null,
@@ -196,6 +202,7 @@ function scheduled(
 }
 
 function localOnlyCanceled(effectiveFrom: CancelEffectiveFrom = "next_billing_period"): CancelOutcome {
+  const endedAt = new Date();
   return {
     httpStatus: 200,
     body: {
@@ -203,6 +210,7 @@ function localOnlyCanceled(effectiveFrom: CancelEffectiveFrom = "next_billing_pe
       localOnly: true,
       status: "cancelled",
       cancelAtPeriodEnd: false,
+      currentPeriodEnd: endedAt.toISOString(),
       message:
         effectiveFrom === "immediately"
           ? "No active paid subscription was found for this account, so there is nothing to cancel at Paddle and no charges will be made. Your plan has ended now and has been set to Free."
@@ -210,7 +218,8 @@ function localOnlyCanceled(effectiveFrom: CancelEffectiveFrom = "next_billing_pe
     },
     patch: {
       status: "cancelled",
-      cancelledAt: new Date(),
+      cancelledAt: endedAt,
+      currentPeriodEnd: endedAt,
       cancelAtPeriodEnd: false,
       scheduledChangeAction: null,
       scheduledChangeAt: null,

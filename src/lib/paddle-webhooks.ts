@@ -166,6 +166,15 @@ export async function handleSubscriptionUpsert(
   const quantity = (items[0] as { quantity?: number } | undefined)?.quantity ?? 1;
   const amount = Number.isFinite(unitAmount) ? unitAmount * quantity : undefined;
 
+  // A cancelled subscription grants no paid access from the moment it
+  // ended — never preserve a future billing-period end on it, and never
+  // write the paid plan back onto Team/User (that resurrected Starter
+  // labels/limits after an immediate cancel).
+  const ended = status === "cancelled" && scheduledChangeAction !== "cancel";
+  const periodEnd = billingPeriod?.endsAt ? toDate(billingPeriod.endsAt) : new Date();
+  const effectivePeriodEnd = ended && periodEnd > new Date() ? new Date() : periodEnd;
+  const effectivePlan = ended ? "free" : plan;
+
   await applyIfNewer(data.id, occurredAt, async () => {
     // Key by teamId when a row already exists for the team: a legacy row
     // can hold a wrong externalId (transaction id from the old sync
@@ -189,7 +198,7 @@ export async function handleSubscriptionUpsert(
           priceId,
           ...(amount !== undefined ? { amount } : {}),
           currentPeriodStart: billingPeriod?.startsAt ? toDate(billingPeriod.startsAt) : new Date(),
-          currentPeriodEnd:   billingPeriod?.endsAt   ? toDate(billingPeriod.endsAt)   : new Date(),
+          currentPeriodEnd:   effectivePeriodEnd,
           cancelAtPeriodEnd:  scheduledChangeAction === "cancel",
           scheduledChangeAction,
           scheduledChangeAt,
@@ -202,11 +211,11 @@ export async function handleSubscriptionUpsert(
 
     await Promise.all([
       TeamModel.findByIdAndUpdate(teamId, {
-        plan,
+        plan: effectivePlan,
         subscriptionId: data.id,
         paddleCustomerId: data.customerId,
       }),
-      UserModel.updateMany({ $or: [{ teamId }, { teamId: toOid(teamId) }] }, { plan }),
+      UserModel.updateMany({ $or: [{ teamId }, { teamId: toOid(teamId) }] }, { plan: effectivePlan }),
     ]);
   });
 
@@ -219,7 +228,7 @@ export async function handleSubscriptionCanceled(
   data: SubscriptionCanceledEvent["data"],
   occurredAt?: Date
 ): Promise<void> {
-  const existing = await SubscriptionModel.findOne({ externalId: data.id }).select("teamId").lean();
+  const existing = await SubscriptionModel.findOne({ externalId: data.id }).select("teamId currentPeriodEnd").lean();
   if (!existing) {
     logger.warn("paddle webhook: subscription.canceled — no matching sub", { id: data.id });
     return;
@@ -227,7 +236,22 @@ export async function handleSubscriptionCanceled(
   const applied = await applyIfNewer(data.id, occurredAt, async () => {
     await SubscriptionModel.findOneAndUpdate(
       { externalId: data.id },
-      { $set: { status: "cancelled", cancelledAt: new Date(), cancelAtPeriodEnd: false, dunningCount: 0 } }
+      {
+        $set: {
+          status: "cancelled",
+          cancelledAt: new Date(),
+          cancelAtPeriodEnd: false,
+          scheduledChangeAction: null,
+          scheduledChangeAt: null,
+          // Truthful record: access ended at the earlier of the stored
+          // period end and now — never a future date on a cancelled sub.
+          currentPeriodEnd:
+            existing.currentPeriodEnd && new Date(existing.currentPeriodEnd) < new Date()
+              ? existing.currentPeriodEnd
+              : new Date(),
+          dunningCount: 0,
+        },
+      }
     );
   });
   if (!applied) return;

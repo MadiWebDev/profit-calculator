@@ -7,6 +7,7 @@ import StoreModel from "@/models/Store";
 import UserModel from "@/models/User";
 import AdAccountModel from "@/models/AdAccount";
 import { SettingsClient } from "./SettingsClient";
+import { getAccountStatus } from "@/lib/trial";
 import type { UserRole, UserPlan } from "@/components/dashboard/RoleContext";
 
 async function getSettingsData(teamId: string, userId: string) {
@@ -94,9 +95,13 @@ export default async function SettingsPage() {
   };
   if (!user.teamId) redirect("/onboarding");
 
-  const data = await getSettingsData(user.teamId, user.id ?? "");
-  // Authoritative live plan takes priority over stale JWT token
-  const effectivePlan = (data.subscription?.plan || data.team?.plan || user.plan || "free") as UserPlan;
+  const [data, accountStatus] = await Promise.all([
+    getSettingsData(user.teamId, user.id ?? ""),
+    getAccountStatus(user.teamId),
+  ]);
+  // Authoritative live plan (subscription-access rule) over stale JWT /
+  // raw subscription plan — a cancelled subscription is Free, not Starter.
+  const effectivePlan = accountStatus.plan as UserPlan;
 
   return (
     <SettingsClient

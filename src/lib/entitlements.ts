@@ -5,8 +5,10 @@
  *   - subscription active/trialing            → subscription plan
  *   - past_due within 7-day grace             → subscription plan (grace)
  *   - past_due beyond grace / paused          → free
- *   - cancelled but currentPeriodEnd in future→ subscription plan (until period end)
- *   - cancelled and period ended              → free
+ *   - scheduled cancel, end date in future    → subscription plan (until that date)
+ *   - cancelled (immediate, or scheduled date passed) → free NOW,
+ *     even if a stale future currentPeriodEnd remains on the record
+ *   (access rule: src/lib/subscription-access.ts — single source)
  *   - no subscription + trial active          → growth limits (trial = full product)
  *   - no subscription + trial expired         → free
  *
@@ -27,6 +29,7 @@ import OrderModel from "@/models/Order";
 import AdAccountModel from "@/models/AdAccount";
 import { getPlanLimits, type PlanId, type PlanLimits } from "@/lib/plans";
 import { logger } from "@/lib/logger";
+import { subscriptionAccess } from "@/lib/subscription-access";
 
 export type EntitlementAction =
   | "orders.import"      // importing/syncing orders (monthly cap)
@@ -68,8 +71,6 @@ export interface EffectivePlan {
   daysLeft?: number;
 }
 
-const PAST_DUE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
-
 /**
  * Resolve the team's effective plan, honouring subscription lifecycle states.
  */
@@ -93,33 +94,21 @@ export async function getEffectivePlan(teamId: string): Promise<EffectivePlan> {
   const now = new Date();
 
   if (sub) {
-    const status = sub.status as string;
     const plan = (sub.plan ?? "free") as PlanId;
-
-    if (status === "active" || status === "trialing") {
-      return { plan, source: "subscription", limits: getPlanLimits(plan) };
+    const access = subscriptionAccess(sub, now);
+    if (access.grantsPaidAccess) {
+      return {
+        plan,
+        source: access.state === "past-due-grace" ? "grace" : "subscription",
+        limits: getPlanLimits(plan),
+      };
     }
-
-    if (status === "past_due") {
-      // 7-day grace from when the status last changed (updatedAt proxy)
-      const changedAt = sub.updatedAt ? new Date(sub.updatedAt) : now;
-      if (now.getTime() - changedAt.getTime() <= PAST_DUE_GRACE_MS) {
-        return { plan, source: "grace", limits: getPlanLimits(plan) };
-      }
+    if (sub.status === "past_due") {
       logger.info("entitlements: past_due grace expired", { teamId });
-      return free;
     }
-
-    if (status === "cancelled") {
-      // Access until the end of the paid period
-      const periodEnd = sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd) : null;
-      if (periodEnd && periodEnd > now) {
-        return { plan, source: "subscription", limits: getPlanLimits(plan) };
-      }
-      return free;
-    }
-
-    // paused or unknown → free
+    // Cancelled/ended/paused → Free. Deliberately NO fallthrough to
+    // team.plan or the trial: a cancelled paid plan must not resurrect
+    // paid limits from a stale team plan or a leftover trial window.
     return free;
   }
 

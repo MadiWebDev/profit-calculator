@@ -133,3 +133,23 @@ no further charges will be made."
 The API is `POST /api/billing/cancel` with an optional JSON body
 `{"effectiveFrom": "immediately"}` or `{"effectiveFrom": "next_billing_period"}`.
 No body means period-end, as before; an invalid value returns a clear 400.
+
+## Plan access after cancellation (2026-12-16)
+
+Rule: when a subscription is cancelled, paid-plan access stops.
+Scheduled cancellation keeps access until the scheduled date (that
+period was paid for); immediate cancellation ends access now.
+
+Before this fix, an immediate cancel left `currentPeriodEnd` at the
+old future period end, and plan resolution granted the paid plan
+until that date — the dashboard, sidebar, usage limits and settings
+kept showing Starter after an immediate cancellation.
+
+Now `src/lib/subscription-access.ts` is the single access rule used by
+entitlements (limits) and account status (sidebar/usage labels,
+dashboard gating): cancelled with no scheduled end = Free now,
+regardless of any stale future period-end date on the record (so
+existing records are fixed without DB edits). Ended cancellations
+land on the Free plan — dashboard, data, settings and billing stay
+reachable with Free limits. Cancel/webhook writes also stamp the
+period end truthfully (now) on ended subscriptions.
