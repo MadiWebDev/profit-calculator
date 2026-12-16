@@ -233,6 +233,10 @@ export function SettingsClient({
   const [upgradeInterval, setUpgradeInterval] = useState<PricingInterval>("month");
   const [cancelling,     setCancelling]     = useState(false);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [endNowDialogOpen, setEndNowDialogOpen] = useState(false);
+  const [cancelTiming, setCancelTiming] = useState<"next_billing_period" | "immediately">(
+    "next_billing_period"
+  );
   // Applied from the cancel API response so the plan card reflects the
   // outcome immediately, without waiting for router.refresh() to land.
   const [cancelOverride, setCancelOverride] = useState<{
@@ -427,11 +431,17 @@ export function SettingsClient({
     void saveNotifsAction.run();
   };
 
-  const confirmCancelSubscription = async () => {
+  const confirmCancelSubscription = async (
+    effectiveFrom: "next_billing_period" | "immediately" = cancelTiming
+  ) => {
     if (cancelling) return;
     setCancelling(true); setError(null);
     try {
-      const res = await fetch("/api/billing/cancel", { method: "POST" });
+      const res = await fetch("/api/billing/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ effectiveFrom }),
+      });
       const j = await res.json().catch(() => ({}));
       if (res.ok) {
         // The API explains the exact outcome (scheduled date, already
@@ -439,16 +449,24 @@ export function SettingsClient({
         // generic line.
         setFeedback("ok", j.message ?? "Subscription cancelled. Access continues until period end.");
         setCancelOverride({
-          cancelAtPeriodEnd: j.cancelAtPeriodEnd ?? true,
+          cancelAtPeriodEnd:
+            j.cancelAtPeriodEnd ?? effectiveFrom !== "immediately",
           currentPeriodEnd: j.currentPeriodEnd ?? undefined,
-          status: j.status ?? undefined,
+          status:
+            j.status ??
+            (effectiveFrom === "immediately" ? "cancelled" : undefined),
         });
         setCancelDialogOpen(false);
+        setEndNowDialogOpen(false);
         router.refresh();
       } else {
         setFeedback("err", j.error ?? "Cancellation failed. Please try again.");
       }
-    } finally { setCancelling(false); setCancelDialogOpen(false); }
+    } finally {
+      setCancelling(false);
+      setCancelDialogOpen(false);
+      setEndNowDialogOpen(false);
+    }
   };
 
   const openPortal = async () => {
@@ -898,7 +916,7 @@ export function SettingsClient({
                     </Button>
                     {!sub.cancelAtPeriodEnd && sub.status !== "cancelled" && (
                       <Button
-                        variant="outline" size="sm" onClick={() => setCancelDialogOpen(true)} loading={cancelling} loadingText="Cancelling…"
+                        variant="outline" size="sm" onClick={() => { setCancelTiming("next_billing_period"); setCancelDialogOpen(true); }} loading={cancelling} loadingText="Cancelling…"
                         className="w-full sm:w-auto text-red-500 border-red-200 hover:bg-red-50 dark:hover:bg-red-950 gap-2"
                       >
                         Cancel Subscription
@@ -914,6 +932,14 @@ export function SettingsClient({
                         No paid Paddle subscription is linked to this plan record. Cancelling
                         ends the plan here and confirms with Paddle that nothing will be charged.
                       </p>
+                    )}
+                    {sub.cancelAtPeriodEnd && sub.status !== "cancelled" && (
+                      <Button
+                        variant="outline" size="sm" onClick={() => setEndNowDialogOpen(true)} loading={cancelling} loadingText="Cancelling…"
+                        className="w-full sm:w-auto text-red-500 border-red-200 hover:bg-red-50 dark:hover:bg-red-950 gap-2"
+                      >
+                        End now instead
+                      </Button>
                     )}
                     {sub.cancelAtPeriodEnd && (
                       <p className="text-xs text-[var(--color-muted-foreground)]">
@@ -1485,9 +1511,52 @@ export function SettingsClient({
             <AlertDialogDescription>
               {sub?.hasPaddleSubscription === false
                 ? "No paid Paddle subscription is linked to this plan record. Cancelling ends the plan here and confirms with Paddle that nothing will be charged."
-                : "You keep access until the end of your billing period. No further charges will be made after that."}
+                : "Choose when your subscription ends. No further charges will be made either way."}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <div className="space-y-2" role="radiogroup" aria-label="When should your subscription end?">
+            <label className="flex items-start gap-3 rounded-lg border border-[var(--color-border)] p-3 cursor-pointer has-[:checked]:border-red-300 has-[:checked]:bg-red-50 dark:has-[:checked]:bg-red-950">
+              <input
+                type="radio"
+                name="cancel-timing"
+                value="next_billing_period"
+                checked={cancelTiming === "next_billing_period"}
+                onChange={() => setCancelTiming("next_billing_period")}
+                disabled={cancelling}
+                className="mt-1 accent-red-600"
+              />
+              <span>
+                <span className="block text-sm font-medium text-[var(--color-foreground)]">
+                  At end of billing period (recommended)
+                </span>
+                <span className="block text-sm text-[var(--color-muted-foreground)]">
+                  {sub?.currentPeriodEnd
+                    ? `You keep full access until ${new Date(sub.currentPeriodEnd).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}.`
+                    : "You keep full access until the end of your current billing period."}
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border border-[var(--color-border)] p-3 cursor-pointer has-[:checked]:border-red-300 has-[:checked]:bg-red-50 dark:has-[:checked]:bg-red-950">
+              <input
+                type="radio"
+                name="cancel-timing"
+                value="immediately"
+                checked={cancelTiming === "immediately"}
+                onChange={() => setCancelTiming("immediately")}
+                disabled={cancelling}
+                className="mt-1 accent-red-600"
+              />
+              <span>
+                <span className="block text-sm font-medium text-[var(--color-foreground)]">
+                  Immediately
+                </span>
+                <span className="block text-sm text-[var(--color-muted-foreground)]">
+                  Access ends right now and your plan moves to Free. No refund
+                  for unused time.
+                </span>
+              </span>
+            </label>
+          </div>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={cancelling}>Keep subscription</AlertDialogCancel>
             <AlertDialogAction
@@ -1496,7 +1565,41 @@ export function SettingsClient({
               aria-busy={cancelling || undefined}
               className="bg-red-600 hover:bg-red-700"
             >
-              {cancelling ? "Cancelling…" : "Cancel subscription"}
+              {cancelling
+                ? "Cancelling…"
+                : cancelTiming === "immediately"
+                  ? "Cancel immediately"
+                  : "Cancel at period end"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={endNowDialogOpen}
+        onOpenChange={(open) => { if (!open && cancelling) return; setEndNowDialogOpen(open); }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>End subscription now?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Your subscription is scheduled to cancel
+              {sub?.currentPeriodEnd
+                ? ` on ${new Date(sub.currentPeriodEnd).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`
+                : " at the end of the billing period"}
+              . Ending it now removes access immediately, moves your plan to
+              Free, and cannot be undone. No refund is given for unused time.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={cancelling}>Keep scheduled cancellation</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => { e.preventDefault(); void confirmCancelSubscription("immediately"); }}
+              disabled={cancelling}
+              aria-busy={cancelling || undefined}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              {cancelling ? "Cancelling…" : "End now"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
