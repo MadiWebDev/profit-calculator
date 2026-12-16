@@ -233,6 +233,13 @@ export function SettingsClient({
   const [upgradeInterval, setUpgradeInterval] = useState<PricingInterval>("month");
   const [cancelling,     setCancelling]     = useState(false);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  // Applied from the cancel API response so the plan card reflects the
+  // outcome immediately, without waiting for router.refresh() to land.
+  const [cancelOverride, setCancelOverride] = useState<{
+    cancelAtPeriodEnd?: boolean;
+    currentPeriodEnd?: string;
+    status?: string;
+  } | null>(null);
   const [portalLoading,  setPortalLoading]  = useState(false);
 
   // Lazy — avoids module-level getTiers() which runs before client env vars are inlined
@@ -431,6 +438,12 @@ export function SettingsClient({
         // canceled, or no paid subscription found) — show that, not a
         // generic line.
         setFeedback("ok", j.message ?? "Subscription cancelled. Access continues until period end.");
+        setCancelOverride({
+          cancelAtPeriodEnd: j.cancelAtPeriodEnd ?? true,
+          currentPeriodEnd: j.currentPeriodEnd ?? undefined,
+          status: j.status ?? undefined,
+        });
+        setCancelDialogOpen(false);
         router.refresh();
       } else {
         setFeedback("err", j.error ?? "Cancellation failed. Please try again.");
@@ -553,8 +566,23 @@ export function SettingsClient({
 
   // ── Derived ───────────────────────────────────────────────────────────────
 
-  const sub        = data.subscription;
+  const sub        = data.subscription
+    ? { ...data.subscription, ...(cancelOverride ?? {}) }
+    : data.subscription;
   const isTrialing = sub?.status === "trialing";
+  // Human label for the status badge — never show the raw enum
+  // (e.g. "Past_due"). A scheduled cancellation outranks the
+  // underlying Paddle status.
+  const statusLabel = sub?.cancelAtPeriodEnd
+    ? "Cancellation scheduled"
+    : ({
+        active:    "Active",
+        trialing:  "Trial",
+        past_due:  "Past due",
+        cancelled: "Cancelled",
+        paused:    "Paused",
+      } as Record<string, string>)[sub?.status ?? ""] ??
+      (sub?.status ?? "").replace(/_/g, " ");
 
   // The 7-day trial lives on the team, not on a Subscription — an
   // account that never paid has no Subscription row, so the Billing
@@ -836,10 +864,10 @@ export function SettingsClient({
                       </p>
                     </div>
                     <Badge
-                      variant={sub.status === "active" ? "success" : sub.status === "trialing" ? "warning" : "outline"}
+                      variant={sub.cancelAtPeriodEnd ? "warning" : sub.status === "active" ? "success" : sub.status === "trialing" || sub.status === "past_due" ? "warning" : "outline"}
                       className="capitalize text-xs self-start sm:self-center flex-shrink-0"
                     >
-                      {sub.status}
+                      {statusLabel}
                     </Badge>
                   </div>
 
