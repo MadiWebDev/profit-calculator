@@ -873,7 +873,7 @@ export function SettingsClient({
                               ? `Cancels ${new Date(sub.currentPeriodEnd).toLocaleDateString()}`
                               : "Cancellation scheduled"
                             : sub.status === "cancelled"
-                            ? `${sub.plan} subscription ended`
+                            ? `${sub.plan.charAt(0).toUpperCase()}${sub.plan.slice(1)} subscription ended`
                             : isTrialing
                             ? sub.trialEndsAt
                               ? `Trial ends ${new Date(sub.trialEndsAt).toLocaleDateString()}`
