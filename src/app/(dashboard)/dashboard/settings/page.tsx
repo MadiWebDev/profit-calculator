@@ -43,6 +43,11 @@ async function getSettingsData(teamId: string, userId: string) {
           currentPeriodEnd:  sub.currentPeriodEnd?.toISOString(),
           cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
           amount:            sub.amount,
+          // Whether a real Paddle subscription backs this record. Legacy
+          // rows can hold a transaction id; the cancel API recovers or
+          // ends those locally, and the UI explains instead of offering
+          // a button that used to error.
+          hasPaddleSubscription: /^sub_[a-z0-9]+$/i.test(sub.externalId ?? ""),
           currency:          sub.currency,
           trialEndsAt:       (sub as { trialEndsAt?: Date }).trialEndsAt?.toISOString(),
         }

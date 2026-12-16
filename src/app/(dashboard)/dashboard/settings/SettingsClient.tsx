@@ -65,6 +65,7 @@ interface SettingsData {
     plan: string; status: string; interval: string;
     currentPeriodEnd?: string; cancelAtPeriodEnd: boolean;
     amount: number; currency: string; trialEndsAt?: string;
+    hasPaddleSubscription?: boolean;
   } | null;
   stores: {
     id: string; name: string; platform: string;
@@ -413,12 +414,15 @@ export function SettingsClient({
     setCancelling(true); setError(null);
     try {
       const res = await fetch("/api/billing/cancel", { method: "POST" });
+      const j = await res.json().catch(() => ({}));
       if (res.ok) {
-        setFeedback("ok", "Subscription cancelled. Access continues until period end.");
+        // The API explains the exact outcome (scheduled date, already
+        // canceled, or no paid subscription found) — show that, not a
+        // generic line.
+        setFeedback("ok", j.message ?? "Subscription cancelled. Access continues until period end.");
         router.refresh();
       } else {
-        const j = await res.json();
-        setFeedback("err", j.error ?? "Cancellation failed.");
+        setFeedback("err", j.error ?? "Cancellation failed. Please try again.");
       }
     } finally { setCancelling(false); }
   };
@@ -789,14 +793,29 @@ export function SettingsClient({
                         {sub.plan} Plan
                       </p>
                       <p className="text-sm text-[var(--color-muted-foreground)] mt-0.5 leading-snug">
-                        {formatCurrency(sub.amount / 100, sub.currency)}/
-                        {intervalLabel[sub.interval] ?? "mo"}
-                        {" · "}
-                        {sub.cancelAtPeriodEnd
-                          ? `Cancels ${sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toLocaleDateString() : ""}`
-                          : isTrialing
-                          ? `Trial ends ${sub.trialEndsAt ? new Date(sub.trialEndsAt).toLocaleDateString() : ""}`
-                          : `Renews ${sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toLocaleDateString() : ""}`}
+                        {[
+                          // Legacy records never had an amount written;
+                          // showing $0.00 for a paid plan is wrong, so
+                          // omit the price until Paddle sync fills it.
+                          sub.amount > 0
+                            ? `${formatCurrency(sub.amount / 100, sub.currency)}/${intervalLabel[sub.interval] ?? "mo"}`
+                            : null,
+                          sub.cancelAtPeriodEnd
+                            ? sub.currentPeriodEnd
+                              ? `Cancels ${new Date(sub.currentPeriodEnd).toLocaleDateString()}`
+                              : "Cancellation scheduled"
+                            : sub.status === "cancelled"
+                            ? "Subscription ended"
+                            : isTrialing
+                            ? sub.trialEndsAt
+                              ? `Trial ends ${new Date(sub.trialEndsAt).toLocaleDateString()}`
+                              : "Trial"
+                            : sub.currentPeriodEnd
+                            ? `Renews ${new Date(sub.currentPeriodEnd).toLocaleDateString()}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </p>
                     </div>
                     <Badge
@@ -832,13 +851,24 @@ export function SettingsClient({
                       <ExternalLink className="h-3.5 w-3.5" />
                       Billing Portal
                     </Button>
-                    {!sub.cancelAtPeriodEnd && (
+                    {!sub.cancelAtPeriodEnd && sub.status !== "cancelled" && (
                       <Button
                         variant="outline" size="sm" onClick={cancelSubscription} loading={cancelling} loadingText="Cancelling…"
                         className="w-full sm:w-auto text-red-500 border-red-200 hover:bg-red-50 dark:hover:bg-red-950 gap-2"
                       >
                         Cancel Subscription
                       </Button>
+                    )}
+                    {sub.status === "cancelled" && (
+                      <p className="text-xs text-[var(--color-muted-foreground)]">
+                        This subscription has ended. No further charges will be made.
+                      </p>
+                    )}
+                    {sub.hasPaddleSubscription === false && sub.status !== "cancelled" && !sub.cancelAtPeriodEnd && (
+                      <p className="w-full text-xs text-[var(--color-muted-foreground)]">
+                        No paid Paddle subscription is linked to this plan record. Cancelling
+                        ends the plan here and confirms with Paddle that nothing will be charged.
+                      </p>
                     )}
                     {sub.cancelAtPeriodEnd && (
                       <p className="text-xs text-[var(--color-muted-foreground)]">

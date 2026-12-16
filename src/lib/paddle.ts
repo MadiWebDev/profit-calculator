@@ -14,6 +14,7 @@
  */
 
 import { Paddle, Environment } from "@paddle/paddle-node-sdk";
+import { resolvePaddleEnvironment } from "@/lib/billing";
 
 // ── SDK singleton ─────────────────────────────────────────────────────────────
 
@@ -33,8 +34,11 @@ export function getPaddleClient(): Paddle {
     );
   }
 
+  // Same resolution as the REST helper: the key prefix wins over the
+  // env var, so SDK and REST calls can never target different Paddle
+  // environments.
   const env =
-    process.env.NEXT_PUBLIC_PADDLE_ENV === "production"
+    resolvePaddleEnvironment(apiKey) === "production"
       ? Environment.production
       : Environment.sandbox;
 
