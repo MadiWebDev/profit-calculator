@@ -240,7 +240,7 @@ export function ArchivedWall({ trialEndedAt, userName, userEmail, teamId, paddle
               {activating ? "Checking Status…" : "Already Upgraded? Check Status"}
             </Button>
             <button
-              onClick={() => signOut({ callbackUrl: "/auth/login" })}
+              onClick={() => signOut({ redirectTo: "/auth/login" })}
               className="w-full flex items-center justify-center gap-1.5 text-xs text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)] transition-colors py-1"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />

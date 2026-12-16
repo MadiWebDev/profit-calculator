@@ -80,13 +80,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           return null;
         }
 
-        // Success — clear any throttle state
-        if (user.failedLoginAttempts || user.lockoutUntil) {
-          await UserModel.findByIdAndUpdate(user._id, {
-            failedLoginAttempts: 0,
-            $unset: { lockoutUntil: "" },
-          }).exec();
-        }
+        // Success — clear any throttle state and stamp activity NOW.
+        // lastSeenAt drives the 7-day idle timeout; without stamping it
+        // at sign-in, a user returning after >7 days away was expired by
+        // the very first session check (toast showed, dashboard bounced
+        // straight back to login). See session-policy.ts.
+        await UserModel.findByIdAndUpdate(user._id, {
+          failedLoginAttempts: 0,
+          lastSeenAt: new Date(),
+          $unset: { lockoutUntil: "" },
+        }).exec();
 
         // Email verification gate — checked AFTER password validation so an
         // attacker can't probe which addresses are registered-but-unverified.
@@ -303,6 +306,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         await connectDB();
         const existing = await UserModel.findOne({ email: user.email.toLowerCase() });
+        if (existing) {
+          // The JWT must carry OUR user id, not Google's subject id —
+          // every DB lookup in jwt()/requireAuth keys off token.id.
+          user.id = existing._id.toString();
+          await UserModel.findByIdAndUpdate(existing._id, { lastSeenAt: new Date() }).exec();
+        }
         if (!existing) {
           const newUser = await UserModel.create({
             name:               user.name ?? "User",
@@ -333,7 +342,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             plan:      "free",
           trialEndsAt: newUser.trialEndsAt,
           });
-          await UserModel.findByIdAndUpdate(newUser._id, { teamId: team._id });
+          await UserModel.findByIdAndUpdate(newUser._id, { teamId: team._id, lastSeenAt: new Date() });
+          user.id = newUser._id.toString();
         }
       }
       return true;

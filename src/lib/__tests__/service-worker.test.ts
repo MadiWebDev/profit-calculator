@@ -52,8 +52,14 @@ describe("service worker clones responses synchronously", () => {
 });
 
 describe("service worker cache version", () => {
-  it("uses a new cache name so v1 caches are purged on activation", () => {
-    expect(src).toContain('CACHE_NAME = "getprofitcalc-v2"');
+  it("uses a new cache name so old caches are purged on activation", () => {
+    expect(src).toContain('CACHE_NAME = "getprofitcalc-v3"');
     expect(src).not.toContain('CACHE_NAME = "getprofitcalc-v1"');
+    expect(src).not.toContain('CACHE_NAME = "getprofitcalc-v2"');
+  });
+
+  it("never precaches or caches private/auth pages (session-dependent HTML)", () => {
+    expect(src).not.toContain('"/dashboard",');
+    expect(src).toContain("isPrivate");
   });
 });

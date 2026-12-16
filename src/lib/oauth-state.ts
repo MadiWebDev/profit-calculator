@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { randomBytes, createHmac } from "crypto";
 
-const SECRET = process.env.NEXTAUTH_SECRET || process.env.ENCRYPTION_KEY || "profitcalc-oauth-secret-fallback-key";
+const SECRET = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || process.env.ENCRYPTION_KEY || "profitcalc-oauth-secret-fallback-key";
 
 /** Issue a one-time nonce cookie; returns the nonce to embed in `state`. */
 export async function issueOAuthNonce(cookieName: string): Promise<string> {

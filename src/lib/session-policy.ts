@@ -28,9 +28,15 @@ export function isSessionExpired(args: {
   if (typeof args.iatSec === "number") {
     if (nowMs / 1000 - args.iatSec > SESSION_ABSOLUTE_MAX_AGE_SEC) return true;
   }
-  if (typeof args.lastSeenMs === "number") {
-    if (nowMs - args.lastSeenMs > SESSION_IDLE_TIMEOUT_SEC * 1000) return true;
-  }
+  // Idle baseline is the LATER of last activity and token issue. A fresh
+  // sign-in issues a new token (iat = now) while User.lastSeenAt still
+  // holds the PREVIOUS visit — measuring idle from lastSeenAt alone
+  // instantly expired every returning user who had been away >7 days:
+  // sign-in succeeded, toast showed, then the first session check
+  // returned null and the dashboard bounced back to /auth/login.
+  const iatMs = typeof args.iatSec === "number" ? args.iatSec * 1000 : null;
+  const baselineMs = Math.max(args.lastSeenMs ?? 0, iatMs ?? 0);
+  if (baselineMs > 0 && nowMs - baselineMs > SESSION_IDLE_TIMEOUT_SEC * 1000) return true;
   return false;
 }
 

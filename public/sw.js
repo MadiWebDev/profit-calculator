@@ -8,10 +8,13 @@
 // failed with "Checkout couldn't load". The worker now only ever touches
 // same-origin requests. Third-party scripts (Paddle, analytics, ads)
 // are fetched by the browser directly, exactly as if no worker existed.
-const CACHE_NAME = "getprofitcalc-v2";
+const CACHE_NAME = "getprofitcalc-v3";
+// Never precache /dashboard: it is a private, session-dependent page.
+// Precaching it stored the signed-out redirect/login HTML under the
+// /dashboard key, which the offline fallback could then serve after
+// sign-in — one more way a successful sign-in looked like it bounced.
 const STATIC_ASSETS = [
   "/",
-  "/dashboard",
   "/manifest.json",
 ];
 
@@ -63,8 +66,15 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(event.request)
         .then((res) => {
-          // Cache successful navigation responses
-          if (res.ok) {
+          // Cache successful navigation responses — but never private
+          // or auth pages: their HTML depends on the session cookie
+          // and must not be replayed across sign-in/sign-out.
+          const isPrivate =
+            url.pathname.startsWith("/dashboard") ||
+            url.pathname.startsWith("/admin") ||
+            url.pathname.startsWith("/onboarding") ||
+            url.pathname.startsWith("/auth/");
+          if (res.ok && !isPrivate) {
             const clone = res.clone();
             caches.open(CACHE_NAME).then((c) => c.put(event.request, clone));
           }
@@ -72,7 +82,7 @@ self.addEventListener("fetch", (event) => {
         })
         .catch(() =>
           caches.match(event.request).then(
-            (cached) => cached || caches.match("/dashboard")
+            (cached) => cached || caches.match("/")
           )
         )
     );

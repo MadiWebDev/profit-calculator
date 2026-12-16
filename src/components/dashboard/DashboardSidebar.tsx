@@ -494,7 +494,7 @@ export function DashboardSidebar({
             </div>
             <button
               type="button"
-              onClick={() => signOut({ callbackUrl: "/auth/login" })}
+              onClick={() => signOut({ redirectTo: "/auth/login" })}
               aria-label="Sign Out"
               onMouseEnter={(e) => showTip("Sign Out", e.currentTarget)}
               onMouseLeave={hideTip}
@@ -520,7 +520,7 @@ export function DashboardSidebar({
               </div>
             </div>
             <button
-              onClick={() => signOut({ callbackUrl: "/auth/login" })}
+              onClick={() => signOut({ redirectTo: "/auth/login" })}
               className={cn(
                 "flex w-full items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium",
                 "text-[var(--color-muted-foreground)] hover:bg-red-50 hover:text-red-600",
