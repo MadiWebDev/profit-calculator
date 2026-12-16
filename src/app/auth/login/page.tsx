@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, Suspense } from "react";
-import { signIn, getSession, useSession } from "next-auth/react";
+import { signIn, getSession, getProviders, useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Eye, EyeOff } from "lucide-react";
@@ -31,6 +31,7 @@ function LoginInner() {
           role: session?.user?.role,
           callbackUrl: explicitCallbackUrl,
           hasExplicitCallbackUrl,
+          origin: window.location.origin,
         })
       );
     }
@@ -39,6 +40,16 @@ function LoginInner() {
   const justVerified = searchParams.get("verified") === "1";
 
   const [showPass, setShowPass] = useState(false);
+  // Google button renders only when the server actually has the Google
+  // provider configured (GOOGLE_CLIENT_ID/SECRET) — never a dead button.
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    getProviders()
+      .then((providers) => { if (!cancelled) setGoogleEnabled(!!providers?.google); })
+      .catch(() => { if (!cancelled) setGoogleEnabled(false); });
+    return () => { cancelled = true; };
+  }, []);
   const [err, setErr] = useState<{ email?: string; password?: string }>({});
   const [needsVerify, setNeedsVerify] = useState<string | null>(null);
 
@@ -65,17 +76,29 @@ function LoginInner() {
         }
         toast.error("Invalid email or password."); return;
       }
+      // Success is only claimed after the session cookie is proven to
+      // work: getSession() round-trips /api/auth/session with the new
+      // cookie. Previously the toast fired first and a session that
+      // failed its first check (e.g. idle-timeout expiry) left the user
+      // on the login page with a "Welcome back!" and no redirect.
+      const freshSession = await getSession();
+      if (!freshSession?.user) {
+        toast.error("Sign-in didn't stick — please try again. If it keeps happening, clear cookies for this site and retry.");
+        return;
+      }
       toast.success("Welcome back!");
       // Role comes from the fresh server-issued session, never from the client.
-      const freshSession = await getSession();
-      router.push(
-        resolvePostLoginRedirect({
-          role: freshSession?.user?.role,
-          callbackUrl: explicitCallbackUrl,
-          hasExplicitCallbackUrl,
-        })
-      );
-      router.refresh();
+      const destination = resolvePostLoginRedirect({
+        role: freshSession.user.role,
+        callbackUrl: explicitCallbackUrl,
+        hasExplicitCallbackUrl,
+        origin: window.location.origin,
+      });
+      // Hard navigation: the browser re-requests the destination with
+      // the new session cookie, so middleware + server components see
+      // the signed-in state immediately — no soft-navigation race
+      // against a stale router cache or the service worker.
+      window.location.assign(destination);
     } catch { toast.error("Something went wrong. Try again."); }
   });
 
@@ -140,6 +163,31 @@ function LoginInner() {
 
           {/* Divider */}
           
+
+          {googleEnabled && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  void signIn("google", {
+                    callbackUrl: resolvePostLoginRedirect({
+                      callbackUrl: explicitCallbackUrl,
+                      hasExplicitCallbackUrl,
+                      origin: window.location.origin,
+                    }),
+                  })
+                }
+                className="flex h-10 w-full items-center justify-center gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2 text-sm font-medium hover:bg-[var(--color-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+              >
+                Continue with Google
+              </button>
+              <div className="my-4 flex items-center gap-3 text-xs text-[var(--color-muted-foreground)]" aria-hidden="true">
+                <span className="h-px flex-1 bg-[var(--color-border)]" />
+                or sign in with email
+                <span className="h-px flex-1 bg-[var(--color-border)]" />
+              </div>
+            </>
+          )}
 
           {/* Form — plain HTML form, no library wrappers */}
           <form onSubmit={onSubmit} noValidate className="space-y-4">

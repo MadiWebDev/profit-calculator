@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { signIn } from "next-auth/react";
+import { signIn, getSession, getProviders } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Eye, EyeOff, CheckCircle, Mail, X } from "lucide-react";
@@ -24,6 +24,14 @@ const perks = [
 export default function RegisterPage() {
   const router = useRouter();
   const [showPass, setShowPass] = useState(false);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    getProviders()
+      .then((providers) => { if (!cancelled) setGoogleEnabled(!!providers?.google); })
+      .catch(() => { if (!cancelled) setGoogleEnabled(false); });
+    return () => { cancelled = true; };
+  }, []);
   const [err, setErr] = useState<{ name?: string; email?: string; password?: string }>({});
   const [showVerifyModal, setShowVerifyModal] = useState(false);
   const [registeredEmail, setRegisteredEmail] = useState("");
@@ -109,9 +117,17 @@ export default function RegisterPage() {
         setRegisteredEmail(email.toLowerCase());
         setShowVerifyModal(true);
       } else if (sr && !sr.error) {
+        // Prove the session cookie works before claiming success or
+        // navigating — same rule as the login page.
+        const freshSession = await getSession();
+        if (!freshSession?.user) {
+          toast.error("Account created, but sign-in didn't stick — please sign in.", { id: tid });
+          router.push("/auth/login?registered=1");
+          return;
+        }
         toast.success("Welcome to GetProfitCalc!", { id: tid });
-        router.push("/onboarding");
-        router.refresh();
+        // Hard navigation so middleware/server see the new cookie at once.
+        window.location.assign("/onboarding");
       } else {
         toast.error("Account created — check your email to verify it, then sign in.", { id: tid });
         router.push("/auth/login?registered=1");
@@ -279,6 +295,23 @@ export default function RegisterPage() {
 
 
       
+
+          {googleEnabled && (
+            <>
+              <button
+                type="button"
+                onClick={() => void signIn("google", { callbackUrl: "/dashboard" })}
+                className="flex h-10 w-full items-center justify-center gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2 text-sm font-medium hover:bg-[var(--color-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+              >
+                Continue with Google
+              </button>
+              <div className="my-4 flex items-center gap-3 text-xs text-[var(--color-muted-foreground)]" aria-hidden="true">
+                <span className="h-px flex-1 bg-[var(--color-border)]" />
+                or sign up with email
+                <span className="h-px flex-1 bg-[var(--color-border)]" />
+              </div>
+            </>
+          )}
 
           {/* Form — plain HTML, zero library wrappers */}
           <form onSubmit={onSubmit} noValidate className="space-y-4">

@@ -9,8 +9,8 @@
 import { createHmac, timingSafeEqual } from "crypto";
 
 function secret(): string {
-  const s = process.env.NEXTAUTH_SECRET || process.env.AUTH_SECRET || "";
-  if (!s) throw new Error("NEXTAUTH_SECRET is required for device tokens");
+  const s = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || "";
+  if (!s) throw new Error("AUTH_SECRET is required for device tokens");
   return s;
 }
 

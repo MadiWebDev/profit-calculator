@@ -24,10 +24,19 @@ describe("isSessionExpired", () => {
   });
   it("expires after 7 days idle even within the absolute cap", () => {
     expect(isSessionExpired({
-      iatSec: now / 1000 - 3600,
+      iatSec: now / 1000 - (SESSION_IDLE_TIMEOUT_SEC + 3600),
       lastSeenMs: now - (SESSION_IDLE_TIMEOUT_SEC + 60) * 1000,
       nowMs: now,
     })).toBe(true);
+  });
+  it("does NOT expire a fresh sign-in whose previous visit was >7 days ago (regression)", () => {
+    // The reported bug: toast showed, then the first session check
+    // expired the brand-new token because lastSeenAt was still old.
+    expect(isSessionExpired({
+      iatSec: now / 1000 - 5,
+      lastSeenMs: now - 30 * 24 * 3600 * 1000,
+      nowMs: now,
+    })).toBe(false);
   });
   it("does not expire on missing activity data (fail-open, like the DB check)", () => {
     expect(isSessionExpired({ iatSec: now / 1000 - 60, lastSeenMs: null, nowMs: now })).toBe(false);

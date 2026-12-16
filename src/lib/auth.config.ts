@@ -1,5 +1,6 @@
 import type { NextAuthConfig } from "next-auth";
 import { SESSION_ABSOLUTE_MAX_AGE_SEC, SESSION_UPDATE_AGE_SEC } from "@/lib/session-policy";
+import { sanitizeCallbackUrl } from "@/lib/post-login-redirect";
 
 /**
  * Edge-safe auth config — NO Node.js imports allowed here.
@@ -10,6 +11,16 @@ import { SESSION_ABSOLUTE_MAX_AGE_SEC, SESSION_UPDATE_AGE_SEC } from "@/lib/sess
  */
 export const authConfig: NextAuthConfig = {
   secret: process.env.AUTH_SECRET,
+  // Single source of truth: middleware and the Node handlers both build
+  // from this config, so secret/cookie behaviour can never diverge.
+  // trustHost is explicit (not left to Vercel env auto-detection) so the
+  // canonical host getprofitcalc.com is honoured behind Vercel's proxy
+  // and callback/cookie URLs are always built for the real domain.
+  // Cookie attributes stay Auth.js defaults, verified live 2026-12-16:
+  // __Secure-authjs.session-token, HttpOnly, Secure, SameSite=Lax, Path=/,
+  // host-only (no Domain attribute) — correct for the apex domain, and
+  // www 307-redirects to apex so no www/apex cookie split can occur.
+  trustHost: true,
   // Session lifetimes (see session-policy.ts): tokens refresh on daily
   // activity (updateAge) but never live past the 30-day absolute cap, and
   // 7 days of inactivity ends the session (enforced in auth.ts jwt()).
@@ -24,6 +35,16 @@ export const authConfig: NextAuthConfig = {
   providers: [], // providers are added in auth.ts
 
   callbacks: {
+    /**
+     * Only same-origin destinations after sign-in/sign-out (OAuth and
+     * form posts included). Anything else falls back to the dashboard —
+     * never an open redirect to a caller-supplied external URL.
+     */
+    async redirect({ url, baseUrl }) {
+      const safe = sanitizeCallbackUrl(url, baseUrl, { allowAuthPages: true });
+      return safe ? `${baseUrl}${safe}` : `${baseUrl}/dashboard`;
+    },
+
     /**
      * Controls access via the middleware.
      * Runs on Edge — must not import mongoose / bcrypt / crypto-js.

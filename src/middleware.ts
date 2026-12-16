@@ -18,6 +18,13 @@ export const config = {
      * - _next/image   (image optimisation)
      * - getprofitcalc.png
      * - public files (ads.txt, images, etc.)
+     * - api/auth — the Auth.js handler itself. Running the auth
+     *   middleware in front of it made every /api/auth/* response carry
+     *   duplicate csrf/callback Set-Cookie headers (verified live
+     *   2026-12-16) and risks the middleware response overwriting the
+     *   session cookie the handler sets on sign-in. The handler does
+     *   its own CSRF/session work; it must never be intercepted.
+     * - sw.js / manifest.json — PWA assets must not get session cookies
      * - API routes that must remain public (og image, billing webhooks)
      * - Shopify OAuth callback — Shopify redirects back here; the browser
      *   carries the session cookie so the user IS authenticated, but the
@@ -31,6 +38,6 @@ export const config = {
      * - Shopify webhooks — verified by HMAC-SHA256 of the raw body inside the
      *   route handler (never by session cookie).
      */
-    "/((?!_next/static|_next/image|getprofitcalc.png|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|csv)$|api/og|api/billing/webhook|api/webhooks/shopify|api/stores/shopify/callback|api/ad-accounts/tiktok/callback).*)",
+    "/((?!_next/static|_next/image|getprofitcalc.png|sw\\.js|manifest\\.json|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|csv)$|api/auth|api/og|api/billing/webhook|api/webhooks/shopify|api/stores/shopify/callback|api/ad-accounts/tiktok/callback).*)",
   ],
 };

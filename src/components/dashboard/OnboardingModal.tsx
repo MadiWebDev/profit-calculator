@@ -390,7 +390,7 @@ export function OnboardingModal() {
 
           <button
             type="button"
-            onClick={() => void signOut({ callbackUrl: "/auth/login" })}
+            onClick={() => void signOut({ redirectTo: "/auth/login" })}
             className="mx-auto flex items-center gap-1.5 text-xs text-[var(--color-muted-foreground)] underline underline-offset-2 hover:text-[var(--color-foreground)]"
           >
             <LogOut className="h-3.5 w-3.5" aria-hidden />
