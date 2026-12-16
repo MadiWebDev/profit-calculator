@@ -28,36 +28,14 @@ import { NextResponse } from "next/server";
 import { withRateLimit } from "@/lib/rate-limit";
 import { auth } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
+import { isPaddleSubscriptionId, paddleRequest } from "@/lib/billing";
 import TeamModel from "@/models/Team";
 import SubscriptionModel from "@/models/Subscription";
 import { logger } from "@/lib/logger";
 
-// ── Paddle REST helper ────────────────────────────────────────────────────────
-
-const PADDLE_API_BASE =
-  process.env.NEXT_PUBLIC_PADDLE_ENV === "production"
-    ? "https://api.paddle.com"
-    : "https://sandbox-api.paddle.com";
-
-async function paddleRequest(path: string, options: RequestInit = {}) {
-  const apiKey = process.env.PADDLE_API_KEY;
-  if (!apiKey) throw new Error("PADDLE_API_KEY is not set");
-
-  const res = await fetch(`${PADDLE_API_BASE}${path}`, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-      ...(options.headers ?? {}),
-    },
-  });
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Paddle API error ${res.status}: ${text}`);
-  }
-  return res.json();
-}
+// Paddle REST calls go through the shared helper in @/lib/billing so the
+// environment (derived from the API key), auth header, and error shape can
+// never drift from the cancel/checkout paths.
 
 // ── Route handler ─────────────────────────────────────────────────────────────
 
@@ -118,7 +96,9 @@ export async function POST(req: Request) {
   }
 
   // If no explicit sub ID was passed, try to use the one from our DB
-  if (subscriptionIds.length === 0 && sub?.externalId) {
+  // Only deep-link with a real subscription id — a legacy row can hold a
+  // transaction id, which Paddle rejects and breaks the whole portal call.
+  if (subscriptionIds.length === 0 && isPaddleSubscriptionId(sub?.externalId)) {
     subscriptionIds = [sub.externalId];
   }
 

@@ -70,16 +70,70 @@ export function getAllPriceIds(): Record<string, string> {
 
 // ── Paddle REST API helpers ───────────────────────────────────────────────────
 
-const PADDLE_API_BASE =
-  process.env.NEXT_PUBLIC_PADDLE_ENV === "production"
+export type PaddleEnvironment = "production" | "sandbox";
+
+/**
+ * Which Paddle environment server-side calls must target.
+ *
+ * The API key itself is authoritative: a live key (pdl_live_…) only works
+ * against api.paddle.com and a sandbox key (pdl_sdbx_…) only against
+ * sandbox-api.paddle.com. Deriving the base URL from
+ * NEXT_PUBLIC_PADDLE_ENV alone meant one mismatched env var sent every
+ * server call (cancel, portal, checkout) to the wrong environment, where
+ * Paddle answers 401/404 and the user saw a generic failure. When the key
+ * prefix is recognisable it wins; the env var is only a fallback for
+ * unrecognised key formats.
+ */
+export function resolvePaddleEnvironment(
+  apiKey: string | undefined = process.env.PADDLE_API_KEY,
+  envVar: string | undefined = process.env.NEXT_PUBLIC_PADDLE_ENV
+): PaddleEnvironment {
+  if (apiKey?.startsWith("pdl_live_")) return "production";
+  if (apiKey?.startsWith("pdl_sdbx_")) return "sandbox";
+  return envVar === "production" ? "production" : "sandbox";
+}
+
+export function paddleApiBase(
+  apiKey: string | undefined = process.env.PADDLE_API_KEY,
+  envVar: string | undefined = process.env.NEXT_PUBLIC_PADDLE_ENV
+): string {
+  return resolvePaddleEnvironment(apiKey, envVar) === "production"
     ? "https://api.paddle.com"
     : "https://sandbox-api.paddle.com";
+}
 
-async function paddleRequest(path: string, options: RequestInit = {}) {
+/** True only for a real Paddle subscription id (sub_…), never txn_/ctm_/empty. */
+export function isPaddleSubscriptionId(id: string | null | undefined): id is string {
+  return typeof id === "string" && /^sub_[a-z0-9]+$/i.test(id.trim());
+}
+
+/**
+ * A Paddle API failure with the HTTP status and Paddle's machine-readable
+ * error code preserved, so callers can map known states (already canceled,
+ * already scheduled, not found) instead of collapsing everything to a 500.
+ * The message never contains the API key.
+ */
+export class PaddleApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly detail: string;
+
+  constructor(status: number, code: string, detail: string) {
+    super(`Paddle API error ${status} (${code}): ${detail}`);
+    this.name = "PaddleApiError";
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+export async function paddleRequest(path: string, options: RequestInit = {}) {
   const apiKey = process.env.PADDLE_API_KEY;
-  if (!apiKey) throw new Error("PADDLE_API_KEY is not set");
+  if (!apiKey) {
+    throw new PaddleApiError(0, "paddle_not_configured", "PADDLE_API_KEY is not set");
+  }
 
-  const res = await fetch(`${PADDLE_API_BASE}${path}`, {
+  const res = await fetch(`${paddleApiBase(apiKey)}${path}`, {
     ...options,
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -89,8 +143,19 @@ async function paddleRequest(path: string, options: RequestInit = {}) {
   });
 
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Paddle API error ${res.status}: ${text}`);
+    const text = await res.text().catch(() => "");
+    let code = "paddle_api_error";
+    let detail = text.slice(0, 300);
+    try {
+      const parsed = JSON.parse(text) as {
+        error?: { code?: string; detail?: string; message?: string };
+      };
+      if (parsed.error?.code) code = parsed.error.code;
+      detail = parsed.error?.detail ?? parsed.error?.message ?? detail;
+    } catch {
+      // Non-JSON error body — keep the truncated text as the detail.
+    }
+    throw new PaddleApiError(res.status, code, detail);
   }
   return res.json();
 }
@@ -123,15 +188,40 @@ export async function paddleCreateCheckout({
 
 // ── Subscription management ───────────────────────────────────────────────────
 
-export async function paddleCancelSubscription(subscriptionId: string) {
+export async function paddleCancelSubscription(
+  subscriptionId: string,
+  effectiveFrom: "next_billing_period" | "immediately" = "next_billing_period"
+) {
+  if (!isPaddleSubscriptionId(subscriptionId)) {
+    // Never send a transaction/customer/placeholder id to the cancel
+    // endpoint — Paddle can only answer 404, which used to surface to the
+    // user as a generic "Failed to cancel subscription".
+    throw new PaddleApiError(
+      0,
+      "invalid_subscription_id",
+      "Stored externalId is not a Paddle subscription id"
+    );
+  }
   return paddleRequest(`/subscriptions/${subscriptionId}/cancel`, {
     method: "POST",
-    body: JSON.stringify({ effective_from: "next_billing_period" }),
+    body: JSON.stringify({ effective_from: effectiveFrom }),
   });
 }
 
 export async function paddleGetSubscription(subscriptionId: string) {
   return paddleRequest(`/subscriptions/${subscriptionId}`);
+}
+
+/**
+ * List a customer's subscriptions — the recovery path when the stored
+ * externalId is missing/wrong (e.g. a transaction id written by an older
+ * checkout-sync fallback). Returns the raw Paddle subscription objects.
+ */
+export async function paddleListCustomerSubscriptions(customerId: string) {
+  const json = await paddleRequest(
+    `/subscriptions?customer_id=${encodeURIComponent(customerId)}&per_page=50`
+  );
+  return Array.isArray(json?.data) ? json.data : [];
 }
 
 export async function paddlePauseSubscription(subscriptionId: string) {

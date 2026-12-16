@@ -158,9 +158,25 @@ export async function handleSubscriptionUpsert(
   const scheduledChangeAction = data.scheduledChange?.action ? String(data.scheduledChange.action) : null;
   const scheduledChangeAt     = data.scheduledChange?.effectiveAt ? toDate(data.scheduledChange.effectiveAt) : null;
 
+  // Amount in cents from the first item's price, so settings never shows
+  // a $0.00 plan for a paying customer (nothing wrote amount before).
+  const unitAmountRaw = (items[0]?.price as { unitPrice?: { amount?: string } } | undefined)
+    ?.unitPrice?.amount;
+  const unitAmount = unitAmountRaw ? Number.parseInt(unitAmountRaw, 10) : NaN;
+  const quantity = (items[0] as { quantity?: number } | undefined)?.quantity ?? 1;
+  const amount = Number.isFinite(unitAmount) ? unitAmount * quantity : undefined;
+
   await applyIfNewer(data.id, occurredAt, async () => {
+    // Key by teamId when a row already exists for the team: a legacy row
+    // can hold a wrong externalId (transaction id from the old sync
+    // fallback), and upserting by externalId then violates the unique
+    // teamId index — the webhook 500s on every retry and the row never
+    // self-heals. Updating the team's row repairs the id in place.
+    const existingForTeam = await SubscriptionModel.findOne({ teamId: toOid(teamId) })
+      .select("_id")
+      .lean();
     await SubscriptionModel.findOneAndUpdate(
-      { externalId: data.id },
+      existingForTeam ? { _id: existingForTeam._id } : { externalId: data.id },
       {
         $set: {
           teamId: toOid(teamId),
@@ -171,6 +187,7 @@ export async function handleSubscriptionUpsert(
           interval,
           status,
           priceId,
+          ...(amount !== undefined ? { amount } : {}),
           currentPeriodStart: billingPeriod?.startsAt ? toDate(billingPeriod.startsAt) : new Date(),
           currentPeriodEnd:   billingPeriod?.endsAt   ? toDate(billingPeriod.endsAt)   : new Date(),
           cancelAtPeriodEnd:  scheduledChangeAction === "cancel",

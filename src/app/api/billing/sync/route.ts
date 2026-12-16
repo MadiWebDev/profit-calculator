@@ -78,8 +78,26 @@ export async function POST(req: Request) {
     const items = tx.items ?? [];
     const priceId = items[0]?.price?.id ?? "";
     const { plan, interval } = planFromPriceId(priceId);
-    const subscriptionId = tx.subscriptionId || transactionId;
+    const subscriptionId = tx.subscriptionId;
     const customerId = tx.customerId ?? "";
+
+    // NEVER store the transaction id as the subscription id. An older
+    // fallback did exactly that (tx.subscriptionId || transactionId):
+    // the row then held a txn_… externalId, the subscription.* webhook
+    // could not upsert over it (unique teamId), and every later Paddle
+    // call for that account — cancel, portal deep-link — failed with a
+    // 404 forever. If Paddle has not linked a subscription yet, say so
+    // and let the subscription.created webhook provision the real row.
+    if (!subscriptionId) {
+      logger.warn("billing-sync: transaction has no subscriptionId yet — webhook will provision", {
+        transactionId,
+        teamId: session.teamId,
+      });
+      return NextResponse.json(
+        { success: false, pending: true, plan, interval },
+        { status: 202 }
+      );
+    }
 
     await connectDB();
 
@@ -87,9 +105,18 @@ export async function POST(req: Request) {
       ? new mongoose.Types.ObjectId(session.teamId)
       : session.teamId;
 
-    // 1. Immediately provision the subscription in MongoDB
+    // Amount (cents) + billing period, when Paddle reports them, so the
+    // settings page never shows a $0.00 plan with a blank renewal date.
+    const totalRaw = (tx as { details?: { totals?: { total?: string } } }).details?.totals?.total;
+    const amount = totalRaw ? Number.parseInt(totalRaw, 10) : NaN;
+    const billingPeriod = (tx as { billingPeriod?: { startsAt?: string; endsAt?: string } })
+      .billingPeriod;
+
+    // 1. Immediately provision the subscription in MongoDB. Keyed by
+    // teamId (the unique index) so a pre-existing row with a wrong
+    // externalId is repaired in place instead of colliding with it.
     await SubscriptionModel.findOneAndUpdate(
-      { externalId: subscriptionId },
+      { teamId: teamOid },
       {
         $set: {
           teamId: teamOid,
@@ -100,6 +127,11 @@ export async function POST(req: Request) {
           interval,
           status: "active",
           priceId,
+          ...(Number.isFinite(amount) ? { amount } : {}),
+          ...(billingPeriod?.startsAt
+            ? { currentPeriodStart: new Date(billingPeriod.startsAt) }
+            : {}),
+          ...(billingPeriod?.endsAt ? { currentPeriodEnd: new Date(billingPeriod.endsAt) } : {}),
         },
       },
       { upsert: true, returnDocument: "after" }
