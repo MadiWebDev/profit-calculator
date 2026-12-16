@@ -588,6 +588,11 @@ export function SettingsClient({
     ? { ...data.subscription, ...(cancelOverride ?? {}) }
     : data.subscription;
   const isTrialing = sub?.status === "trialing";
+  // Cancellation effective (immediate, or scheduled date passed): the
+  // paid plan no longer applies — present Free as the current plan,
+  // not the ended plan's features as if they were still entitlements.
+  const planEnded = sub?.status === "cancelled" && !sub?.cancelAtPeriodEnd;
+  const displayPlan = planEnded ? "free" : sub?.plan;
   // Human label for the status badge — never show the raw enum
   // (e.g. "Past_due"). A scheduled cancellation outranks the
   // underlying Paddle status.
@@ -853,14 +858,14 @@ export function SettingsClient({
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 rounded-xl bg-[var(--color-muted)] border border-[var(--color-border)]">
                     <div className="min-w-0">
                       <p className="font-bold text-[var(--color-foreground)] capitalize text-lg leading-tight">
-                        {sub.plan} Plan
+                        {displayPlan} Plan
                       </p>
                       <p className="text-sm text-[var(--color-muted-foreground)] mt-0.5 leading-snug">
                         {[
                           // Legacy records never had an amount written;
                           // showing $0.00 for a paid plan is wrong, so
                           // omit the price until Paddle sync fills it.
-                          sub.amount > 0
+                          !planEnded && sub.amount > 0
                             ? `${formatCurrency(sub.amount / 100, sub.currency)}/${intervalLabel[sub.interval] ?? "mo"}`
                             : null,
                           sub.cancelAtPeriodEnd
@@ -868,7 +873,7 @@ export function SettingsClient({
                               ? `Cancels ${new Date(sub.currentPeriodEnd).toLocaleDateString()}`
                               : "Cancellation scheduled"
                             : sub.status === "cancelled"
-                            ? "Subscription ended"
+                            ? `${sub.plan} subscription ended`
                             : isTrialing
                             ? sub.trialEndsAt
                               ? `Trial ends ${new Date(sub.trialEndsAt).toLocaleDateString()}`
@@ -890,7 +895,7 @@ export function SettingsClient({
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                    {(PLAN_FEATURES[sub.plan] ?? []).map((f) => (
+                    {(PLAN_FEATURES[displayPlan ?? "free"] ?? []).map((f) => (
                       <div key={f} className="flex items-center gap-2 text-sm text-[var(--color-muted-foreground)]">
                         <CheckCircle2 className="h-3.5 w-3.5 text-green-500 flex-shrink-0" />{f}
                       </div>
