@@ -9,6 +9,16 @@ import {
   Globe, Clock, Shield, ArrowRight, Check, Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -222,6 +232,7 @@ export function SettingsClient({
   // ── Billing — Paddle.js (mirrors PricingClient exactly) ──────────────────
   const [upgradeInterval, setUpgradeInterval] = useState<PricingInterval>("month");
   const [cancelling,     setCancelling]     = useState(false);
+  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const [portalLoading,  setPortalLoading]  = useState(false);
 
   // Lazy — avoids module-level getTiers() which runs before client env vars are inlined
@@ -409,8 +420,8 @@ export function SettingsClient({
     void saveNotifsAction.run();
   };
 
-  const cancelSubscription = async () => {
-    if (!confirm("Cancel subscription? You keep access until the end of your billing period.")) return;
+  const confirmCancelSubscription = async () => {
+    if (cancelling) return;
     setCancelling(true); setError(null);
     try {
       const res = await fetch("/api/billing/cancel", { method: "POST" });
@@ -424,7 +435,7 @@ export function SettingsClient({
       } else {
         setFeedback("err", j.error ?? "Cancellation failed. Please try again.");
       }
-    } finally { setCancelling(false); }
+    } finally { setCancelling(false); setCancelDialogOpen(false); }
   };
 
   const openPortal = async () => {
@@ -451,8 +462,10 @@ export function SettingsClient({
   };
 
   const [disconnectingStoreId, setDisconnectingStoreId] = useState<string | null>(null);
-  const disconnectStore = async (storeId: string) => {
-    if (!window.confirm("Are you sure you want to disconnect this store? Order history will be preserved.")) return;
+  const [storeToDisconnect, setStoreToDisconnect] = useState<{ id: string; name: string } | null>(null);
+  const confirmDisconnectStore = async () => {
+    if (!storeToDisconnect || disconnectingStoreId) return;
+    const storeId = storeToDisconnect.id;
     setDisconnectingStoreId(storeId);
     try {
       const res = await fetch(`/api/stores/${storeId}`, { method: "DELETE" });
@@ -467,6 +480,7 @@ export function SettingsClient({
       setFeedback("err", "Failed to disconnect store.");
     } finally {
       setDisconnectingStoreId(null);
+      setStoreToDisconnect(null);
     }
   };
 
@@ -501,8 +515,10 @@ export function SettingsClient({
   };
 
   const [disconnectingAdAccountId, setDisconnectingAdAccountId] = useState<string | null>(null);
-  const disconnectAdAccount = async (adAccountId: string) => {
-    if (!window.confirm("Are you sure you want to disconnect this ad account? Past spend data will be preserved.")) return;
+  const [adAccountToDisconnect, setAdAccountToDisconnect] = useState<{ id: string; name: string } | null>(null);
+  const confirmDisconnectAdAccount = async () => {
+    if (!adAccountToDisconnect || disconnectingAdAccountId) return;
+    const adAccountId = adAccountToDisconnect.id;
     setDisconnectingAdAccountId(adAccountId);
     try {
       const res = await fetch(`/api/ad-accounts/${adAccountId}`, { method: "DELETE" });
@@ -517,6 +533,7 @@ export function SettingsClient({
       setFeedback("err", "Failed to disconnect ad account.");
     } finally {
       setDisconnectingAdAccountId(null);
+      setAdAccountToDisconnect(null);
     }
   };
 
@@ -853,7 +870,7 @@ export function SettingsClient({
                     </Button>
                     {!sub.cancelAtPeriodEnd && sub.status !== "cancelled" && (
                       <Button
-                        variant="outline" size="sm" onClick={cancelSubscription} loading={cancelling} loadingText="Cancelling…"
+                        variant="outline" size="sm" onClick={() => setCancelDialogOpen(true)} loading={cancelling} loadingText="Cancelling…"
                         className="w-full sm:w-auto text-red-500 border-red-200 hover:bg-red-50 dark:hover:bg-red-950 gap-2"
                       >
                         Cancel Subscription
@@ -1115,7 +1132,7 @@ export function SettingsClient({
                         </Button>
                         <Button
                           variant="ghost" size="sm" className="h-8 w-8 p-0 text-[var(--color-muted-foreground)] hover:text-red-600"
-                          onClick={() => disconnectStore(store.id)}
+                          onClick={() => setStoreToDisconnect({ id: store.id, name: store.name })}
                           disabled={disconnectingStoreId === store.id}
                           title="Disconnect store"
                         >
@@ -1202,7 +1219,7 @@ export function SettingsClient({
                         </Button>
                         <Button
                           variant="ghost" size="sm" className="h-8 w-8 p-0 text-[var(--color-muted-foreground)] hover:text-red-600"
-                          onClick={() => disconnectAdAccount(acc.id)}
+                          onClick={() => setAdAccountToDisconnect({ id: acc.id, name: acc.accountName })}
                           disabled={disconnectingAdAccountId === acc.id}
                           title="Disconnect ad account"
                         >
@@ -1287,7 +1304,7 @@ export function SettingsClient({
                           </Button>
                           <Button
                             variant="ghost" size="sm" className="h-8 w-8 p-0 text-[var(--color-muted-foreground)] hover:text-red-600"
-                            onClick={() => disconnectAdAccount(acc.id)}
+                            onClick={() => setAdAccountToDisconnect({ id: acc.id, name: acc.accountName })}
                             disabled={disconnectingAdAccountId === acc.id}
                             title="Disconnect ad account"
                           >
@@ -1428,6 +1445,88 @@ export function SettingsClient({
           </Card>
         </div>
       )}
+
+      {/* ── CONFIRMATION DIALOGS ─────────────────────────────────────────── */}
+      <AlertDialog
+        open={cancelDialogOpen}
+        onOpenChange={(open) => { if (!open && cancelling) return; setCancelDialogOpen(open); }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Cancel subscription?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {sub?.hasPaddleSubscription === false
+                ? "No paid Paddle subscription is linked to this plan record. Cancelling ends the plan here and confirms with Paddle that nothing will be charged."
+                : "You keep access until the end of your billing period. No further charges will be made after that."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={cancelling}>Keep subscription</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => { e.preventDefault(); void confirmCancelSubscription(); }}
+              disabled={cancelling}
+              aria-busy={cancelling || undefined}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              {cancelling ? "Cancelling…" : "Cancel subscription"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={storeToDisconnect !== null}
+        onOpenChange={(open) => { if (!open && !disconnectingStoreId) setStoreToDisconnect(null); }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Disconnect store?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to disconnect
+              {storeToDisconnect ? <> &quot;{storeToDisconnect.name}&quot;</> : " this store"}?
+              Order history will be preserved.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={disconnectingStoreId !== null}>Keep connected</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => { e.preventDefault(); void confirmDisconnectStore(); }}
+              disabled={disconnectingStoreId !== null}
+              aria-busy={disconnectingStoreId !== null || undefined}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              {disconnectingStoreId !== null ? "Disconnecting…" : "Disconnect store"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={adAccountToDisconnect !== null}
+        onOpenChange={(open) => { if (!open && !disconnectingAdAccountId) setAdAccountToDisconnect(null); }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Disconnect ad account?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to disconnect
+              {adAccountToDisconnect ? <> &quot;{adAccountToDisconnect.name}&quot;</> : " this ad account"}?
+              Past spend data will be preserved.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={disconnectingAdAccountId !== null}>Keep connected</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => { e.preventDefault(); void confirmDisconnectAdAccount(); }}
+              disabled={disconnectingAdAccountId !== null}
+              aria-busy={disconnectingAdAccountId !== null || undefined}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              {disconnectingAdAccountId !== null ? "Disconnecting…" : "Disconnect ad account"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
