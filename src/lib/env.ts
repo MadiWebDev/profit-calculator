@@ -53,6 +53,21 @@ const EnvSchema = z
     SHOPIFY_CLIENT_SECRET: z.string().min(1).optional(),
 
 
+    // ── Store platforms (Phase 1: Amazon / Etsy / eBay; WooCommerce uses
+    //    per-store consumer keys, no app-level vars) ─────────────────────
+    AMAZON_SP_API_APP_ID: z.string().min(1).optional(),
+    AMAZON_SP_API_CLIENT_ID: z.string().min(1).optional(),
+    AMAZON_SP_API_CLIENT_SECRET: z.string().min(1).optional(),
+    // Draft SP-API apps (pre-review) need version=beta on the consent URL.
+    AMAZON_SP_API_APP_VERSION: z.enum(["beta"]).optional(),
+    ETSY_CLIENT_ID: z.string().min(1).optional(),
+    ETSY_CLIENT_SECRET: z.string().min(1).optional(),
+    EBAY_CLIENT_ID: z.string().min(1).optional(),
+    EBAY_CLIENT_SECRET: z.string().min(1).optional(),
+    EBAY_RUNAME: z.string().min(1).optional(),
+    /** Verification token for eBay's mandatory marketplace account-deletion endpoint (challenge hash). Optional — the endpoint answers 503 without it. */
+    EBAY_VERIFICATION_TOKEN: z.string().min(1).optional(),
+
     // ── FX rates (currencyapi.net) ───────────────────────────────────────
     CURRENCY_API_KEY: z.string().min(1).optional(),
     CURRENCY_API_CACHE_TTL_SECONDS: z.string().min(1).optional(),
@@ -111,6 +126,9 @@ const RECOMMENDED_VARS: Array<{ key: string; description: string }> = [
   { key: "OPENROUTER_API_KEY / GROQ_API_KEY", description: "AI insights via OpenRouter or Groq (Growth/Pro feature)" },
   { key: "NEXT_PUBLIC_SITE_URL", description: "Public site URL — used in emails and checkout success URLs" },
   { key: "SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET", description: "Shopify store OAuth" },
+  { key: "AMAZON_SP_API_APP_ID / AMAZON_SP_API_CLIENT_ID / AMAZON_SP_API_CLIENT_SECRET", description: "Amazon SP-API store OAuth (Login with Amazon)" },
+  { key: "ETSY_CLIENT_ID / ETSY_CLIENT_SECRET", description: "Etsy store OAuth (PKCE; x-api-key keystring:shared_secret)" },
+  { key: "EBAY_CLIENT_ID / EBAY_CLIENT_SECRET / EBAY_RUNAME / EBAY_VERIFICATION_TOKEN", description: "eBay store OAuth (RuName redirect) + account-deletion webhook verification" },
   { key: "CURRENCY_API_KEY", description: "Real-time FX rates from currencyapi.net (commercial use requires a paid plan; without it, falls back to open.er-api.com)" },
   { key: "META_APP_ID / META_APP_SECRET", description: "Meta Ads OAuth" },
   { key: "TIKTOK_APP_ID / TIKTOK_APP_SECRET", description: "TikTok Ads OAuth" },

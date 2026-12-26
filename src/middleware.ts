@@ -36,8 +36,11 @@ export const config = {
      * - TikTok Ads OAuth callback — same reason; TikTok redirects the browser
      *   back after OAuth and the session cookie may not be present on the Edge.
      * - Shopify webhooks — verified by HMAC-SHA256 of the raw body inside the
-     *   route handler (never by session cookie).
+     *   route handler (never by session cookie). Same for eBay/WooCommerce
+     *   webhooks and the Amazon/Etsy/eBay/WooCommerce store OAuth callbacks
+     *   (Phase 1 foundation): providers redirect/post without our session
+     *   cookie; each route handler validates state/signature itself.
      */
-    "/((?!_next/static|_next/image|getprofitcalc.png|sw\\.js|manifest\\.json|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|csv)$|api/auth|api/og|api/billing/webhook|api/webhooks/shopify|api/stores/shopify/callback|api/ad-accounts/tiktok/callback).*)",
+    "/((?!_next/static|_next/image|getprofitcalc.png|sw\\.js|manifest\\.json|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|csv)$|api/auth|api/og|api/billing/webhook|api/webhooks/shopify|api/webhooks/ebay|api/webhooks/woocommerce|api/stores/shopify/callback|api/stores/amazon/callback|api/stores/etsy/callback|api/stores/ebay/callback|api/stores/woocommerce/callback|api/ad-accounts/tiktok/callback).*)",
   ],
 };

@@ -1,0 +1,110 @@
+/**
+ * Store platform registry (Phase 1 foundation): env-configured checks and
+ * enum agreement with the Store mongoose model, so a platform can never be
+ * registered in one place and rejected by the other.
+ */
+import { describe, it, expect } from "vitest";
+import {
+  STORE_PLATFORM_IDS,
+  STORE_PLATFORMS,
+  isStorePlatform,
+  getPlatform,
+  platformLabel,
+  platformIcon,
+  missingEnvVars,
+  platformConfigured,
+} from "@/lib/store-platforms";
+import StoreModel from "@/models/Store";
+
+describe("store platform registry", () => {
+  it("registers all six platforms with labels/icons/auth types", () => {
+    expect([...STORE_PLATFORM_IDS]).toEqual([
+      "shopify",
+      "csv_manual",
+      "amazon",
+      "etsy",
+      "ebay",
+      "woocommerce",
+    ]);
+    for (const id of STORE_PLATFORM_IDS) {
+      const def = getPlatform(id);
+      expect(def.id).toBe(id);
+      expect(def.label.length).toBeGreaterThan(0);
+      expect(def.icon.length).toBeGreaterThan(0);
+      expect(def.feeNotes.length).toBeGreaterThan(0);
+    }
+    expect(platformLabel("woocommerce")).toBe("WooCommerce");
+    expect(platformLabel("ebay")).toBe("eBay");
+    expect(platformLabel("etsy")).toBe("Etsy");
+    expect(platformLabel("amazon")).toBe("Amazon");
+    expect(platformLabel("csv_manual")).toBe("CSV / Manual");
+    expect(platformLabel("unknown_thing")).toBe("unknown_thing");
+    expect(platformIcon("unknown_thing")).toBe("🏪");
+  });
+
+  it("isStorePlatform narrows only known ids", () => {
+    expect(isStorePlatform("amazon")).toBe(true);
+    expect(isStorePlatform("meta")).toBe(false);
+    expect(isStorePlatform(undefined)).toBe(false);
+    expect(isStorePlatform(42)).toBe(false);
+  });
+
+  it("Store model platform enum matches the registry exactly", () => {
+    const enumValues = (StoreModel.schema.path("platform") as unknown as { enumValues: string[] }).enumValues;
+    expect([...enumValues].sort()).toEqual([...STORE_PLATFORM_IDS].sort());
+  });
+
+  it("woocommerce + csv_manual are always configured (per-store keys / manual)", () => {
+    expect(platformConfigured("woocommerce", {})).toBe(true);
+    expect(platformConfigured("csv_manual", {})).toBe(true);
+    expect(missingEnvVars("woocommerce", {})).toEqual([]);
+  });
+
+  it("oauth platforms need their app-level env vars", () => {
+    expect(platformConfigured("amazon", {})).toBe(false);
+    expect(missingEnvVars("amazon", {})).toEqual([
+      "AMAZON_SP_API_APP_ID",
+      "AMAZON_SP_API_CLIENT_ID",
+      "AMAZON_SP_API_CLIENT_SECRET",
+    ]);
+    expect(
+      platformConfigured("amazon", {
+        AMAZON_SP_API_CLIENT_ID: "id",
+        AMAZON_SP_API_CLIENT_SECRET: "  ",
+      })
+    ).toBe(false); // blank counts as missing
+    expect(
+      platformConfigured("amazon", {
+        AMAZON_SP_API_APP_ID: "app",
+        AMAZON_SP_API_CLIENT_ID: "id",
+        AMAZON_SP_API_CLIENT_SECRET: "secret",
+      })
+    ).toBe(true);
+    expect(missingEnvVars("ebay", { EBAY_CLIENT_ID: "id" })).toEqual([
+      "EBAY_CLIENT_SECRET",
+      "EBAY_RUNAME",
+    ]);
+    expect(missingEnvVars("etsy", {})).toEqual([
+      "ETSY_CLIENT_ID",
+      "ETSY_CLIENT_SECRET",
+    ]);
+    expect(missingEnvVars("shopify", {})).toEqual([
+      "SHOPIFY_CLIENT_ID",
+      "SHOPIFY_CLIENT_SECRET",
+    ]);
+  });
+
+  it("syncable flags: every API platform syncs, csv_manual does not", () => {
+    for (const id of STORE_PLATFORM_IDS) {
+      expect(STORE_PLATFORMS[id].syncable).toBe(id !== "csv_manual");
+    }
+  });
+
+  it("oauth platforms declare the callback path providers redirect to", () => {
+    expect(getPlatform("amazon").callbackPath).toBe("/api/stores/amazon/callback");
+    expect(getPlatform("etsy").callbackPath).toBe("/api/stores/etsy/callback");
+    expect(getPlatform("ebay").callbackPath).toBe("/api/stores/ebay/callback");
+    expect(getPlatform("woocommerce").callbackPath).toBeNull();
+    expect(getPlatform("csv_manual").connectPath).toBeNull();
+  });
+});

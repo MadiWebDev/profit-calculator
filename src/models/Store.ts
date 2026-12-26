@@ -1,6 +1,7 @@
 import mongoose, { Schema, Document, model, models } from "mongoose";
+import { STORE_PLATFORM_IDS, type StorePlatform } from "@/lib/store-platforms";
 
-export type StorePlatform = "shopify" | "csv_manual";
+export type { StorePlatform };
 
 export interface IStore extends Document {
   _id: mongoose.Types.ObjectId;
@@ -15,6 +16,16 @@ export interface IStore extends Document {
   refreshToken?: string | null;
   tokenExpiresAt?: Date;
   shopifyShopId?: string;
+  // Generic provider identity (Phase 1 multi-platform): Amazon seller id,
+  // Etsy shop id, eBay user id, WooCommerce site host. Shopify keeps
+  // shopifyShopId above for back-compat.
+  externalShopId?: string;
+  /** Amazon marketplace id (ATVPDKIKX0DER…) or eBay marketplace (EBAY_US…). */
+  marketplaceId?: string;
+  /** Amazon SP-API region. */
+  region?: "na" | "eu" | "fe";
+  /** Small non-secret provider facts (shop url, seller name…). NEVER secrets — tokens/keys go in accessToken/refreshToken, encrypted. */
+  metadata?: Record<string, unknown>;
   // Sync state
   lastSyncAt?: Date;
   syncPages?: number;
@@ -34,7 +45,7 @@ const StoreSchema = new Schema<IStore>(
     name: { type: String, required: true, trim: true },
     platform: {
       type: String,
-      enum: ["shopify", "csv_manual"],
+      enum: [...STORE_PLATFORM_IDS],
       required: true,
     },
     domain: String,
@@ -48,6 +59,10 @@ const StoreSchema = new Schema<IStore>(
     refreshToken: String,  // AES-encrypted before write
     tokenExpiresAt: Date,
     shopifyShopId: String,
+    externalShopId: String,
+    marketplaceId: String,
+    region: { type: String, enum: ["na", "eu", "fe"] },
+    metadata: { type: Schema.Types.Mixed },
     lastSyncAt: Date,
     syncPages: Number,
     syncSyncedCount: Number,
@@ -65,5 +80,17 @@ const StoreSchema = new Schema<IStore>(
 );
 
 StoreSchema.index({ teamId: 1, platform: 1 });
+// One connected shop per team+platform+provider identity+marketplace
+// (an Amazon seller connecting US + CA is two stores with one
+// selling_partner_id). Partial (not sparse): a sparse compound index
+// would still index every store because teamId/platform are always
+// present, making externalShopId:null collide for a team's second
+// manual/legacy store. NOTE: deployments created before marketplaceId
+// joined this index must drop the old {teamId,platform,externalShopId}
+// unique index manually — Mongoose does not replace existing indexes.
+StoreSchema.index(
+  { teamId: 1, platform: 1, externalShopId: 1, marketplaceId: 1 },
+  { unique: true, partialFilterExpression: { externalShopId: { $type: "string" } } }
+);
 
 export default models.Store || model<IStore>("Store", StoreSchema);

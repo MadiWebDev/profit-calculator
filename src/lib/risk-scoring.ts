@@ -247,11 +247,14 @@ export async function scoreOrderFromDb(order: OrderDoc): Promise<RiskScore> {
 }
 
 async function tagOrderInShopify(
-  store: { domain?: string; accessToken?: string | null },
+  store: { platform?: string; domain?: string; accessToken?: string | null },
   externalOrderId: string,
   tag: string
 ): Promise<void> {
-  if (!store.domain) return;
+  // Shopify-only: a WooCommerce/Amazon/etc. store's domain is NOT a Shopify
+  // admin host — tagging it would POST our token-shaped request at the
+  // merchant's own site. Other platforms have no tag equivalent wired.
+  if (store.platform !== "shopify" || !store.domain) return;
   const token = safeDecrypt(store.accessToken);
   if (!token) return;
   const base = adminRestBase(store.domain);
@@ -284,7 +287,7 @@ export async function scoreAndTagOrder(orderId: string, teamId: string): Promise
 
   if (score.band === "high" || score.band === "critical") {
     try {
-      const store = await StoreModel.findById(order.storeId).select("domain accessToken").lean();
+      const store = await StoreModel.findById(order.storeId).select("platform domain accessToken").lean();
       if (store) await tagOrderInShopify(store, order.externalId, score.autoTag);
     } catch (e) {
       logger.warn("risk tagging failed (non-fatal)", {}, toLogError(e));
