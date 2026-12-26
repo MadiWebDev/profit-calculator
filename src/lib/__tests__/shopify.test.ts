@@ -6,7 +6,7 @@ import {
   isValidShopDomain,
   SHOPIFY_API_VERSION,
 } from "@/lib/shopify";
-import { verifyShopifyHmac } from "@/app/api/webhooks/shopify/[topic]/route";
+import { verifyShopifyHmac } from "@/lib/shopify-webhook";
 import { upsertShopifyOrder, mapShopifyStatus } from "@/lib/sync/shopify";
 
 describe("SHOPIFY_API_VERSION", () => {

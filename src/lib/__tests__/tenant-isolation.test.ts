@@ -12,7 +12,7 @@ import StoreModel from "@/models/Store";
 import OrderModel from "@/models/Order";
 import { upsertShopifyOrder, type ShopifyOrder } from "@/lib/sync/shopify";
 import { parseVariantCostsPage } from "@/lib/shopify-graphql";
-import { recomputeProfitAfterRefund } from "@/app/api/webhooks/shopify/[topic]/route";
+import { recomputeProfitAfterRefund } from "@/lib/shopify-webhook";
 
 beforeAll(async () => {
   await setupTestDb();

@@ -11,7 +11,7 @@ import AdSpendDailyModel from "@/models/AdSpendDaily";
 import ProfitGoalModel from "@/models/ProfitGoal";
 import TeamModel from "@/models/Team";
 import UserModel from "@/models/User";
-import { syncShopifyStore } from "@/lib/sync/shopify";
+import { SYNCABLE_PLATFORMS, getStoreSyncer } from "@/lib/sync/dispatch";
 import { syncMetaAdSpend } from "@/lib/sync/meta-ads";
 import { syncTikTokAdSpend } from "@/lib/sync/tiktok-ads";
 import { syncGoogleAdSpend } from "@/lib/sync/google-ads";
@@ -35,7 +35,9 @@ import ApiKeyModel from "@/models/ApiKey";
 import ProductModel from "@/models/Product";
 import type { CronJobResult } from "@/lib/cron-runner";
 
-const SYNC_PLATFORMS = ["shopify"] as const;
+// Registry-syncable platforms that have a sync loader (src/lib/sync/dispatch.ts).
+// Connector phases add one loader entry and cron picks the platform up here.
+const SYNC_PLATFORMS = SYNCABLE_PLATFORMS;
 
 async function syncOneStore(
   store: { _id: mongoose.Types.ObjectId; platform: string; teamId: mongoose.Types.ObjectId }
@@ -50,14 +52,14 @@ async function syncOneStore(
       return { ok: true, orders: 0 };
     }
 
-    let orders = 0;
-    if (store.platform === "shopify") {
-      const r = await syncShopifyStore(storeId, teamId, {});
-      orders = r.synced ?? 0;
-    } else {
+    const syncer = await getStoreSyncer(store.platform);
+    if (!syncer) {
+      // No loader for this platform yet — not an error, never fake-sync.
+      logger.info("cron sync skipped — no sync loader for platform", { storeId, platform: store.platform });
       return { ok: true, orders: 0 };
     }
-    return { ok: true, orders };
+    const r = await syncer(storeId, teamId, {});
+    return { ok: true, orders: r.synced ?? 0 };
   } catch (err) {
     logger.error("cron store sync failed", toLogError(err), { storeId, teamId });
     return { ok: false, orders: 0 };
@@ -336,7 +338,12 @@ export async function jobRollupDaily(): Promise<CronJobResult> {
   await connectDB();
   const end = new Date();
   end.setHours(0, 0, 0, 0);
-  const start = new Date(end.getTime() - 7 * 864e5);
+  // 45-day recompute window (was 7): marketplace fees/refunds land late —
+  // Amazon Finances events can arrive weeks after the order — and a 7-day
+  // window froze those days' rollups with pre-fee profit. Recomputing 45
+  // days of already-aggregated orders per team is cheap (one indexed
+  // query + per-day upserts) and keeps late-fee corrections visible.
+  const start = new Date(end.getTime() - 45 * 864e5);
   const teamIds = await OrderModel.distinct("teamId", {
     orderDate: { $gte: start, $lt: end },
   });
@@ -351,7 +358,7 @@ export async function jobRollupDaily(): Promise<CronJobResult> {
         .select("currency orderDate grossRevenue netProfit refundAmount totalCogs shippingCost transactionFees status")
         .lean();
       // Rollup rows sum order money per day; convert each order into
-      // the team base currency first. Note: the 7-day window re-computes
+      // the team base currency first. Note: the 45-day window re-computes
       // only recent days, so pre-existing rollup rows for multi-currency
       // teams stay 1:1 until they age out of the window's range — only
       // rows from this run forward are converted.
@@ -500,7 +507,7 @@ export const CRON_JOBS: Record<
   },
   "rollup-daily": {
     run: jobRollupDaily,
-    description: "Pre-compute daily profit rollups for the last 7 days",
+    description: "Pre-compute daily profit rollups for the last 45 days (covers late marketplace fees)",
     schedule: "daily",
   },
   "profit-report": {

@@ -6,7 +6,7 @@ import { objectIdString } from "@/lib/validation";
 import { checkEntitlement } from "@/lib/entitlements";
 import { connectDB } from "@/lib/db";
 import StoreModel from "@/models/Store";
-import { syncShopifyStore } from "@/lib/sync/shopify";
+import { getStoreSyncer } from "@/lib/sync/dispatch";
 import { logger, toLogError } from "@/lib/logger";
 
 /**
@@ -54,7 +54,8 @@ export async function POST(
     );
   }
 
-  if (store.platform !== "shopify") {
+  const syncer = await getStoreSyncer(store.platform);
+  if (!syncer) {
     return NextResponse.json(
       { error: `Sync not supported for platform: ${store.platform}`, code: "UNSUPPORTED" },
       { status: 400 }
@@ -71,7 +72,7 @@ export async function POST(
 
   after(async () => {
     try {
-      await syncShopifyStore(sid, teamId, { orderCap });
+      await syncer(sid, teamId, { orderCap });
     } catch (e) {
       logger.error("store sync dispatch failed", toLogError(e), { storeId: sid, platform });
     }

@@ -92,6 +92,8 @@ export async function revokeStoreTokens(store: {
   platform: string;
   accessToken?: string | null;
   refreshToken?: string | null;
+  domain?: string | null;
+  metadata?: Record<string, unknown> | null;
 }): Promise<void> {
   const token = safeDecrypt(store.accessToken);
   switch (store.platform) {
@@ -110,8 +112,45 @@ export async function revokeStoreTokens(store: {
     case "snapchat":
       await revokeSnapchatToken(token);
       break;
+    case "woocommerce": {
+      // No key-revocation endpoint (the merchant deletes the REST API key
+      // in wp-admin), but delete the webhooks we registered so the store
+      // stops POSTing to us. Best-effort: Read-only keys can't delete
+      // webhooks — failure is non-fatal, local clearing still happens.
+      const consumerSecret = safeDecrypt(store.refreshToken);
+      const metadata = (store.metadata ?? {}) as Record<string, unknown>;
+      const webhookIds = Array.isArray(metadata.webhookIds)
+        ? metadata.webhookIds.filter((id): id is number => typeof id === "number")
+        : [];
+      const baseUrl =
+        (typeof metadata.siteUrl === "string" && metadata.siteUrl) ||
+        (store.domain ? `https://${store.domain}` : "");
+      if (token && consumerSecret && baseUrl && webhookIds.length > 0) {
+        const { deleteWooWebhooks } = await import("@/lib/woocommerce");
+        await deleteWooWebhooks(
+          { baseUrl, consumerKey: token, consumerSecret },
+          webhookIds
+        );
+      }
+      logger.info("woocommerce disconnect: webhooks deleted best-effort; local credentials cleared");
+      break;
+    }
+    case "shopify":
+    case "amazon":
+    case "etsy":
+    case "ebay":
+    case "csv_manual":
+      // Store platforms: no provider revoke endpoint wired (Shopify tokens
+      // die on app uninstall; Amazon/Etsy/eBay connector phases may
+      // upgrade this if their provider offers revocation). Clearing our
+      // encrypted copies locally is the revocation for now. Explicit
+      // cases so store platforms can never fall through to ad-platform
+      // revoke calls above.
+      logger.info("store disconnect: no provider revoke endpoint; local credentials cleared", {
+        platform: store.platform,
+      });
+      break;
     default:
-      // shopify: no revoke endpoint — just clear locally.
       break;
   }
 }

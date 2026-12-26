@@ -33,23 +33,9 @@ import {
   ShopifyApiError,
 } from "@/lib/shopify";
 
-export interface SyncOptions {
-  /** Import orders updated on/after this date (defaults to incremental). */
-  since?: Date;
-  /** Stop importing new orders once the team's monthly total reaches this. -1 = unlimited. */
-  orderCap?: number;
-  /** Max pages to fetch per run (safety bound for cron). */
-  maxPages?: number;
-}
-
-export interface SyncResult {
-  storeId: string;
-  synced: number;       // orders upserted this run
-  skipped: number;      // orders that failed to upsert (logged)
-  overLimit: number;    // orders seen but not imported because of the plan cap
-  pages: number;
-  incremental: boolean;
-}
+// Shared sync contract lives in ./types; re-exported for existing imports.
+export type { SyncOptions, SyncResult } from "@/lib/sync/types";
+import type { SyncOptions, SyncResult } from "@/lib/sync/types";
 
 const DEFAULT_MAX_PAGES = 40; // 40 × 250 = 10k orders per run max
 

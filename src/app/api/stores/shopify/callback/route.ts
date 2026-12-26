@@ -7,7 +7,7 @@ import { encrypt } from "@/lib/encryption";
 import { auth } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
 import { logger, toLogError } from "@/lib/logger";
-import { isValidShopDomain, SHOPIFY_API_VERSION, adminRestBase } from "@/lib/shopify";
+import { isValidShopDomain, adminRestBase } from "@/lib/shopify";
 import { syncShopifyStore, registerShopifyWebhooks } from "@/lib/sync/shopify";
 import mongoose from "mongoose";
 
@@ -233,4 +233,3 @@ export async function GET(req: NextRequest) {
   return redirect(`/onboarding?connected=shopify&shop=${encodeURIComponent(shopName)}`);
 }
 
-export { SHOPIFY_API_VERSION };

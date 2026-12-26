@@ -20,7 +20,6 @@
  * Shopify retries; the dedup claim guarantees the retry is safe.
  */
 import { NextResponse, after } from "next/server";
-import { createHmac, timingSafeEqual } from "crypto";
 import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import StoreModel from "@/models/Store";
@@ -33,6 +32,7 @@ import { sendGdprExportEmail } from "@/lib/email";
 import TeamModel from "@/models/Team";
 import UserModel from "@/models/User";
 import { logger, toLogError } from "@/lib/logger";
+import { verifyShopifyHmac, recomputeProfitAfterRefund } from "@/lib/shopify-webhook";
 
 const ALLOWED_TOPICS = new Set([
   "customers-data_request",
@@ -50,38 +50,6 @@ const ALLOWED_TOPICS = new Set([
 
 interface RouteParams {
   params: Promise<{ topic: string }>;
-}
-
-function verifyShopifyHmac(rawBody: string, headerHmac: string | null): boolean {
-  const secret = process.env.SHOPIFY_CLIENT_SECRET;
-  if (!secret || !headerHmac) return false;
-  const digest = createHmac("sha256", secret).update(rawBody, "utf8").digest("base64");
-  const a = Buffer.from(digest, "utf8");
-  const b = Buffer.from(headerHmac, "utf8");
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
-/** Test seam — exported for unit tests. */
-export { verifyShopifyHmac };
-
-/** Recompute an order's profit after a refund changes its refund total. */
-export function recomputeProfitAfterRefund(order: {
-  grossRevenue: number;
-  refundAmount: number;
-  chargebackAmount: number;
-  totalCogs: number;
-  shippingCost: number;
-  transactionFees: number;
-  adSpendAllocated: number;
-}): { netRevenue: number; netProfit: number; profitMargin: number } {
-  const netRevenue = order.grossRevenue - order.refundAmount - order.chargebackAmount;
-  const netProfit =
-    netRevenue - order.totalCogs - order.shippingCost - order.transactionFees - order.adSpendAllocated;
-  return {
-    netRevenue: Math.round(netRevenue * 100) / 100,
-    netProfit: Math.round(netProfit * 100) / 100,
-    profitMargin: netRevenue > 0 ? Math.round((netProfit / netRevenue) * 100 * 100) / 100 : 0,
-  };
 }
 
 export async function POST(req: Request, { params }: RouteParams) {

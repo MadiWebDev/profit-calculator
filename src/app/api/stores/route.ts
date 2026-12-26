@@ -8,10 +8,11 @@ import StoreModel from "@/models/Store";
 import { encrypt } from "@/lib/encryption";
 import { logAudit } from "@/lib/audit";
 import { logger, toLogError } from "@/lib/logger";
+import { STORE_PLATFORM_IDS } from "@/lib/store-platforms";
 
 const CreateStoreSchema = z
   .object({
-    platform: z.enum(["shopify", "csv_manual"]),
+    platform: z.enum(STORE_PLATFORM_IDS),
     name: z.string().trim().min(1).max(120),
     domain: z.string().trim().max(255).optional(),
     accessToken: z.string().max(2048).optional(),
