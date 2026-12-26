@@ -32,15 +32,12 @@ import { useSession } from "next-auth/react";
 import { usePaddlePricing } from "@/hooks/usePaddlePricing";
 import { useAsyncAction } from "@/hooks/use-async-action";
 import { CURRENCIES as ALL_CURRENCIES, useCurrency } from "@/components/dashboard/CurrencyContext";
+import { platformIcon, platformLabel } from "@/lib/store-platforms";
 
 // ── Static data ───────────────────────────────────────────────────────────────
 // TIERS is NOT loaded at module level — getTiers() reads env vars and would
 // throw during module evaluation if price IDs are missing. It's called lazily
 // inside the component via useMemo instead.
-
-const platformIcon: Record<string, string> = {
-  shopify: "🛍️", csv_manual: "📄",
-};
 
 const PLAN_FEATURES: Record<string, string[]> = {
   free:    ["50 orders/month", "1 store", "CSV import"],
@@ -1144,7 +1141,7 @@ export function SettingsClient({
                   <div>
                     <p className="text-sm font-medium text-[var(--color-foreground)]">No stores connected</p>
                     <p className="text-xs text-[var(--color-muted-foreground)]">
-                      Connect a Shopify store to start syncing orders.
+                      Connect a store to start syncing orders.
                     </p>
                   </div>
                   <Button size="sm" onClick={() => router.push("/onboarding")} className="gap-2">
@@ -1159,11 +1156,11 @@ export function SettingsClient({
                       className="flex items-center justify-between p-4 rounded-xl border border-[var(--color-border)] hover:border-[var(--color-primary)]/30 transition-colors"
                     >
                       <div className="flex items-center gap-3">
-                        <span className="text-2xl">{platformIcon[store.platform] ?? "🏪"}</span>
+                        <span className="text-2xl">{platformIcon(store.platform)}</span>
                         <div>
                           <p className="font-medium text-sm text-[var(--color-foreground)]">{store.name}</p>
                           <p className="text-xs text-[var(--color-muted-foreground)]">
-                            <span className="capitalize">{store.platform.replace("_", " ")}</span>
+                            <span>{platformLabel(store.platform)}</span>
                             {store.domain && ` · ${store.domain}`}
                             {" · "}{store.ordersCount.toLocaleString()} orders
                           </p>
