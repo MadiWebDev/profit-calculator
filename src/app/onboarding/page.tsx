@@ -4,7 +4,7 @@ import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import {
-  Upload, ShoppingBag,
+  Upload, ShoppingBag, Package, Store, Tag, Globe,
   CheckCircle2, ArrowRight, ArrowLeft, Loader2,
   Calculator, AlertCircle,
 } from "lucide-react";
@@ -13,13 +13,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
+import { STORE_PLATFORMS } from "@/lib/store-platforms";
 
-type Step = "choose" | "shopify" | "csv" | "done";
+type Step = "choose" | "shopify" | "amazon" | "etsy" | "ebay" | "woocommerce" | "csv" | "done";
 
-/** Onboarding checklist (Phase 1, Shopify-only): connect store, import
+/** Onboarding checklist: connect store, import
  * data, set costs, connect ads, connect couriers. */
 const ONBOARDING_CHECKLIST = [
-  "1. Connect your Shopify store",
+  "1. Connect your store",
   "2. Import your historical orders",
   "3. Set product costs (COGS)",
   "4. Connect your ad accounts",
@@ -28,17 +29,56 @@ const ONBOARDING_CHECKLIST = [
 
 const PLATFORMS = [
   { id: "shopify",     label: "Shopify",     icon: ShoppingBag, desc: "Connect via OAuth — orders sync automatically" },
-  { id: "csv",         label: "CSV Upload",  icon: Upload,      desc: "Upload a CSV export from your Shopify store" },
+  { id: "amazon",      label: "Amazon",      icon: Package,     desc: "Connect Seller Central — orders, fees and refunds sync automatically" },
+  { id: "etsy",        label: "Etsy",        icon: Store,       desc: "Connect via OAuth — receipts sync automatically" },
+  { id: "ebay",        label: "eBay",        icon: Tag,         desc: "Connect via eBay OAuth — orders and marketplace fees sync automatically" },
+  { id: "woocommerce", label: "WooCommerce", icon: Globe,       desc: "Connect with REST API keys — orders sync automatically" },
+  { id: "csv",         label: "CSV Upload",  icon: Upload,      desc: "Upload a CSV export from your store" },
+];
+
+const AMAZON_REGION_LABELS: Record<string, string> = {
+  na: "North America",
+  eu: "Europe",
+  fe: "Far East / Asia-Pacific",
+};
+const AMAZON_MARKETPLACES = STORE_PLATFORMS.amazon.marketplaces ?? [];
+
+/** eBay marketplaces (mirrors the store-platform registry). */
+const EBAY_MARKETPLACES = [
+  { id: "EBAY_US", label: "eBay US" },
+  { id: "EBAY_GB", label: "eBay UK" },
+  { id: "EBAY_DE", label: "eBay Germany" },
+  { id: "EBAY_AU", label: "eBay Australia" },
+  { id: "EBAY_CA", label: "eBay Canada" },
+  { id: "EBAY_FR", label: "eBay France" },
+  { id: "EBAY_IT", label: "eBay Italy" },
+  { id: "EBAY_ES", label: "eBay Spain" },
 ];
 
 const ERROR_MESSAGES: Record<string, string> = {
-  invalid_callback:      "Shopify returned an invalid response. Please try again.",
+  invalid_callback:      "The platform returned an invalid response. Please try again.",
   invalid_state:         "OAuth state was invalid or expired. Please try again.",
   csrf_mismatch:         "Security check failed (CSRF). Please try connecting again.",
+  invalid_shop:          "That Shopify store domain looks invalid. Please check it and try again.",
   shop_mismatch:         "The store that authorised doesn't match what you entered. Please try again.",
-  token_exchange_failed: "Shopify refused the authorisation code. Make sure your app credentials are correct.",
+  token_exchange_failed: "The platform refused the authorisation code. Make sure the app credentials are correct.",
   db_error:              "We saved the connection but hit a database error. Please try again.",
+  plan_limit:            "You've reached your plan's connected-store limit. Upgrade or disconnect a store first.",
+  not_configured:        "This integration is not configured on the server yet. Please contact support.",
+  marketplace_not_participating: "Your seller account doesn't sell in the marketplace you picked. Choose a marketplace you participate in and try again.",
+  etsy_denied:           "Etsy authorisation was declined. Please try again and approve access.",
+  etsy_oauth_failed:     "Etsy returned an error during authorisation. Please try again.",
+  pkce_missing:          "The secure Etsy sign-in session expired. Please start the connection again.",
+  no_etsy_shop:          "That Etsy account has no shop. Sign in with the account that owns your Etsy shop.",
+  shop_lookup_failed:    "We couldn't read your Etsy shop details. Please try connecting again.",
+  access_denied:         "The connection was cancelled on the provider's consent screen. Please try again.",
 };
+
+const EBAY_ERROR_KEYS = new Set(["access_denied"]);
+
+const ETSY_ERROR_KEYS = new Set([
+  "etsy_denied", "etsy_oauth_failed", "pkce_missing", "no_etsy_shop", "shop_lookup_failed",
+]);
 
 const CSV_TEMPLATE_HEADERS = [
   "order_id", "order_date", "order_number", "customer_email",
@@ -60,9 +100,27 @@ function OnboardingInner() {
   const [skipping,  setSkipping]  = useState(false);
   const [error,     setError]     = useState<string | null>(null);
   const [connectedShop, setConnectedShop] = useState<string>("");
+  const [connectedPlatform, setConnectedPlatform] = useState<string>("");
+
+  // Etsy configuration probe (honest not-configured state)
+  const [etsyConfig, setEtsyConfig] = useState<{ configured: boolean; missingEnvVars: string[] } | null>(null);
+  const [ebayMarketplace, setEbayMarketplace] = useState<string>("EBAY_US");
 
   // Shopify
   const [shopDomain, setShopDomain] = useState("");
+
+  // Amazon
+  const [amazonRegion, setAmazonRegion] = useState<string>("na");
+  const [amazonMarketplaceId, setAmazonMarketplaceId] = useState<string>(
+    AMAZON_MARKETPLACES.find((m) => m.region === "na")?.id ?? ""
+  );
+  const [amazonConfig, setAmazonConfig] = useState<
+    { configured: boolean; missingEnvVars: string[] } | null
+  >(null);
+  // WooCommerce
+  const [wooStoreUrl, setWooStoreUrl] = useState("");
+  const [wooConsumerKey, setWooConsumerKey] = useState("");
+  const [wooConsumerSecret, setWooConsumerSecret] = useState("");
 
 
   // CSV
@@ -76,15 +134,21 @@ function OnboardingInner() {
     const connected = searchParams.get("connected");
     const errKey    = searchParams.get("error");
     const shop      = searchParams.get("shop");
+    const platform  = searchParams.get("platform");
 
-    if (connected === "shopify") {
+    if (connected && ["shopify", "amazon", "etsy", "ebay", "woocommerce"].includes(connected)) {
       setConnectedShop(shop ?? "");
+      setConnectedPlatform(connected);
       setStep("done");
     } else if (errKey) {
       const msg = ERROR_MESSAGES[errKey] ?? `Connection failed (${errKey}). Please try again.`;
       setError(msg);
-      // Go back to the shopify step so the user can retry
-      setStep("shopify");
+      setStep(
+        platform && ["shopify", "amazon", "etsy", "ebay", "woocommerce"].includes(platform)
+          ? (platform as Step)
+          : ETSY_ERROR_KEYS.has(errKey) ? "etsy"
+          : EBAY_ERROR_KEYS.has(errKey) ? "ebay" : "shopify"
+      );
     }
     // Clean query params from URL without re-rendering
     if (connected || errKey) {
@@ -152,6 +216,161 @@ function OnboardingInner() {
       } else {
         setError(json.message ?? "No OAuth URL returned.");
       }
+    } catch {
+      setError("Network error — please check your connection and try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Amazon: check server configuration when the step is opened so a
+  // not-configured deployment says so honestly (with the missing vars)
+  // instead of failing at redirect time.
+  useEffect(() => {
+    if (step !== "amazon" || amazonConfig) return;
+    let cancelled = false;
+    fetch("/api/stores/amazon/auth")
+      .then((res) => res.json())
+      .then((json) => {
+        if (!cancelled && typeof json?.configured === "boolean") {
+          setAmazonConfig({
+            configured: json.configured,
+            missingEnvVars: Array.isArray(json.missingEnvVars) ? json.missingEnvVars : [],
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAmazonConfig({ configured: false, missingEnvVars: [] });
+      });
+    return () => { cancelled = true; };
+  }, [step, amazonConfig]);
+
+  const connectAmazon = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/stores/amazon/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ region: amazonRegion, marketplaceId: amazonMarketplaceId }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        if (json.code === "not_configured") {
+          setAmazonConfig({ configured: false, missingEnvVars: json.missingEnvVars ?? [] });
+        }
+        setError(json.error ?? "Failed to start Amazon connection.");
+        return;
+      }
+      if (json.oauthUrl) {
+        window.location.href = json.oauthUrl;
+      } else {
+        setError("No authorisation URL returned.");
+      }
+    } catch {
+      setError("Network error — please check your connection and try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Probe Etsy server configuration when the Etsy step opens, so a
+  // not-configured deployment says so (with the missing env vars)
+  // instead of failing after the click.
+  useEffect(() => {
+    if (step !== "etsy" || etsyConfig) return;
+    fetch("/api/stores/etsy/auth")
+      .then((r) => r.json())
+      .then((j) => setEtsyConfig({
+        configured: !!j.configured,
+        missingEnvVars: Array.isArray(j.missingEnvVars) ? j.missingEnvVars : [],
+      }))
+      .catch(() => setEtsyConfig({ configured: true, missingEnvVars: [] }));
+  }, [step, etsyConfig]);
+
+  const connectEtsy = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res  = await fetch("/api/stores/etsy/auth", { method: "POST" });
+      const json = await res.json();
+      if (!res.ok) {
+        if (Array.isArray(json.missingEnvVars)) {
+          setEtsyConfig({ configured: false, missingEnvVars: json.missingEnvVars });
+        }
+        setError(json.error ?? "Failed to start Etsy connection.");
+        return;
+      }
+      if (json.oauthUrl) {
+        window.location.href = json.oauthUrl;
+      } else {
+        setError("No authorisation URL returned.");
+      }
+    } catch {
+      setError("Network error — please check your connection and try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const connectEbay = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res  = await fetch("/api/stores/ebay/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ marketplaceId: ebayMarketplace }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        // Honest not-configured: the server lists the missing EBAY_* vars.
+        setError(
+          Array.isArray(json.missing) && json.missing.length > 0
+            ? `eBay is not configured on this server yet (missing ${json.missing.join(", ")}).`
+            : json.error ?? "Failed to start eBay connection."
+        );
+        return;
+      }
+      if (json.oauthUrl) {
+        window.location.href = json.oauthUrl;
+      } else {
+        setError("No authorisation URL returned.");
+      }
+    } catch {
+      setError("Network error — please check your connection and try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const connectWooCommerce = async () => {
+    if (!wooStoreUrl.trim() || !wooConsumerKey.trim() || !wooConsumerSecret.trim()) {
+      setError("Enter your store URL and both API keys.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/stores/woocommerce/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          storeUrl: wooStoreUrl.trim(),
+          consumerKey: wooConsumerKey.trim(),
+          consumerSecret: wooConsumerSecret.trim(),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(json.error ?? "Couldn't connect your WooCommerce store. Please try again.");
+        return;
+      }
+      setConnectedPlatform("woocommerce");
+      setConnectedShop(json.name ?? json.domain ?? "");
+      setWooConsumerKey("");
+      setWooConsumerSecret("");
+      setStep("done");
     } catch {
       setError("Network error — please check your connection and try again.");
     } finally {
@@ -229,6 +448,10 @@ function OnboardingInner() {
   const stepTitle: Record<Step, string> = {
     choose:      "Connect your first store",
     shopify:     "Connect Shopify",
+    amazon:      "Connect Amazon",
+    etsy:        "Connect Etsy",
+    ebay:        "Connect eBay",
+    woocommerce: "Connect WooCommerce",
     csv:         "Import via CSV",
     done:        "You're all set! 🎉",
   };
@@ -249,7 +472,7 @@ function OnboardingInner() {
           </h1>
           {step === "choose" && (
             <p className="text-[var(--color-muted-foreground)] mt-1 text-sm">
-              Connect Shopify or upload a CSV — takes less than 2 minutes.
+              Connect your store or upload a CSV — takes less than 2 minutes.
             </p>
           )}
           {step === "done" && (
@@ -272,7 +495,7 @@ function OnboardingInner() {
           {/* ── Choose platform ── */}
           {step === "choose" && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {PLATFORMS.map(({ id, label, icon: Icon, desc }) => (
                   <button
                     key={id}
@@ -345,6 +568,215 @@ function OnboardingInner() {
 
 
 
+          {/* ── Amazon ── */}
+          {step === "amazon" && (
+            <div className="space-y-5">
+              <p className="text-sm text-[var(--color-muted-foreground)]">
+                We&apos;ll redirect you to Seller Central to authorise the connection.
+                Pick the region and marketplace you sell in — connect each marketplace separately.
+                Orders sync automatically; Amazon fees and refunds post a few days after each
+                order, so recent profit figures fill in as Amazon reports them.
+              </p>
+              {amazonConfig && !amazonConfig.configured && (
+                <div className="flex items-start gap-3 rounded-lg bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+                  <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+                  <span>
+                    Amazon connection isn&apos;t configured on this server yet
+                    {amazonConfig.missingEnvVars.length > 0 && (
+                      <> — missing {amazonConfig.missingEnvVars.join(", ")}</>
+                    )}
+                    . Once the SP-API app credentials are set, this step will work.
+                  </span>
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="amazon-region">Region</Label>
+                  <select
+                    id="amazon-region"
+                    value={amazonRegion}
+                    onChange={(e) => {
+                      const region = e.target.value;
+                      setAmazonRegion(region);
+                      setAmazonMarketplaceId(
+                        AMAZON_MARKETPLACES.find((m) => m.region === region)?.id ?? ""
+                      );
+                      setError(null);
+                    }}
+                    className="flex h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-sm text-[var(--color-foreground)]"
+                  >
+                    {(STORE_PLATFORMS.amazon.regions ?? []).map((region) => (
+                      <option key={region} value={region}>
+                        {AMAZON_REGION_LABELS[region] ?? region}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="amazon-marketplace">Marketplace</Label>
+                  <select
+                    id="amazon-marketplace"
+                    value={amazonMarketplaceId}
+                    onChange={(e) => { setAmazonMarketplaceId(e.target.value); setError(null); }}
+                    className="flex h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-sm text-[var(--color-foreground)]"
+                  >
+                    {AMAZON_MARKETPLACES.filter((m) => m.region === amazonRegion).map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="flex gap-3">
+                <Button
+                  onClick={connectAmazon}
+                  disabled={loading || !amazonMarketplaceId || amazonConfig?.configured === false}
+                  className="gap-2 flex-1"
+                >
+                  {loading
+                    ? <><Loader2 className="h-4 w-4 animate-spin" /> Redirecting to Seller Central…</>
+                    : <><ArrowRight className="h-4 w-4" /> Connect via Seller Central</>}
+                </Button>
+                <Button variant="outline" onClick={() => { setStep("choose"); setError(null); }}>
+                  <ArrowLeft className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* ── Etsy ── */}
+          {step === "etsy" && (
+            <div className="space-y-5">
+              <p className="text-sm text-[var(--color-muted-foreground)]">
+                We&apos;ll redirect you to Etsy to authorise read-only access to your
+                shop, receipts and listings. Orders then sync automatically —
+                Etsy has no webhooks, so updates arrive on our regular sync schedule.
+              </p>
+              {etsyConfig && !etsyConfig.configured && (
+                <div className="flex items-start gap-3 p-4 rounded-lg bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 text-sm text-amber-700 dark:text-amber-300">
+                  <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+                  <span>
+                    Etsy connection isn&apos;t configured on this server yet.
+                    Missing environment variables:{" "}
+                    <code className="font-mono text-xs">{etsyConfig.missingEnvVars.join(", ")}</code>.
+                    Once the Etsy developer app credentials are set, this button will work.
+                  </span>
+                </div>
+              )}
+              <div className="flex gap-3">
+                <Button
+                  onClick={connectEtsy}
+                  disabled={loading || (etsyConfig !== null && !etsyConfig.configured)}
+                  className="gap-2 flex-1"
+                >
+                  {loading
+                    ? <><Loader2 className="h-4 w-4 animate-spin" /> Redirecting to Etsy…</>
+                    : <><ArrowRight className="h-4 w-4" /> Connect Etsy via OAuth</>}
+                </Button>
+                <Button variant="outline" onClick={() => { setStep("choose"); setError(null); }}>
+                  <ArrowLeft className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* ── eBay ── */}
+          {step === "ebay" && (
+            <div className="space-y-5">
+              <p className="text-sm text-[var(--color-muted-foreground)]">
+                We&apos;ll redirect you to eBay to authorise the connection. Orders and
+                marketplace fees sync automatically; we never see your eBay password.
+              </p>
+              <div className="space-y-1.5">
+                <Label htmlFor="ebay-marketplace">eBay Marketplace</Label>
+                <select
+                  id="ebay-marketplace"
+                  value={ebayMarketplace}
+                  onChange={(e) => { setEbayMarketplace(e.target.value); setError(null); }}
+                  className="flex h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-sm text-[var(--color-foreground)]"
+                >
+                  {EBAY_MARKETPLACES.map((m) => (
+                    <option key={m.id} value={m.id}>{m.label}</option>
+                  ))}
+                </select>
+                <p className="text-xs text-[var(--color-muted-foreground)]">
+                  Pick the eBay site you sell on — it sets the store currency.
+                </p>
+              </div>
+              <div className="flex gap-3">
+                <Button onClick={connectEbay} disabled={loading} className="gap-2 flex-1">
+                  {loading
+                    ? <><Loader2 className="h-4 w-4 animate-spin" /> Redirecting to eBay…</>
+                    : <><ArrowRight className="h-4 w-4" /> Connect via eBay OAuth</>}
+                </Button>
+                <Button variant="outline" onClick={() => { setStep("choose"); setError(null); }}>
+                  <ArrowLeft className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* ── WooCommerce ── */}
+          {step === "woocommerce" && (
+            <div className="space-y-5">
+              <p className="text-sm text-[var(--color-muted-foreground)]">
+                In your WordPress admin, go to{" "}
+                <strong>WooCommerce → Settings → Advanced → REST API → Add key</strong>,
+                set permissions to <strong>Read/Write</strong>, and paste the consumer
+                key and secret here. Your store must use HTTPS.
+              </p>
+              <div className="space-y-1.5">
+                <Label htmlFor="woo-store-url">Store URL</Label>
+                <Input
+                  id="woo-store-url"
+                  placeholder="https://yourstore.com"
+                  value={wooStoreUrl}
+                  onChange={(e) => { setWooStoreUrl(e.target.value); setError(null); }}
+                  autoFocus
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="woo-consumer-key">Consumer Key</Label>
+                <Input
+                  id="woo-consumer-key"
+                  placeholder="ck_…"
+                  type="password"
+                  autoComplete="off"
+                  value={wooConsumerKey}
+                  onChange={(e) => { setWooConsumerKey(e.target.value); setError(null); }}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="woo-consumer-secret">Consumer Secret</Label>
+                <Input
+                  id="woo-consumer-secret"
+                  placeholder="cs_…"
+                  type="password"
+                  autoComplete="off"
+                  value={wooConsumerSecret}
+                  onChange={(e) => { setWooConsumerSecret(e.target.value); setError(null); }}
+                  onKeyDown={(e) => e.key === "Enter" && connectWooCommerce()}
+                />
+                <p className="text-xs text-[var(--color-muted-foreground)]">
+                  Keys are encrypted at rest and only used to read your orders and products.
+                </p>
+              </div>
+              <div className="flex gap-3">
+                <Button
+                  onClick={connectWooCommerce}
+                  disabled={loading || !wooStoreUrl.trim() || !wooConsumerKey.trim() || !wooConsumerSecret.trim()}
+                  className="gap-2 flex-1"
+                >
+                  {loading
+                    ? <><Loader2 className="h-4 w-4 animate-spin" /> Checking your keys…</>
+                    : <><ArrowRight className="h-4 w-4" /> Connect WooCommerce</>}
+                </Button>
+                <Button variant="outline" onClick={() => { setStep("choose"); setError(null); }}>
+                  <ArrowLeft className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* ── CSV ── */}
           {step === "csv" && (
             <div className="space-y-4">
@@ -401,7 +833,9 @@ function OnboardingInner() {
 
               {connectedShop && (
                 <div className="rounded-lg bg-[var(--color-muted)] p-4 text-sm">
-                  <p className="font-semibold text-[var(--color-foreground)] mb-1">Shopify connected</p>
+                  <p className="font-semibold text-[var(--color-foreground)] mb-1">
+                    {(STORE_PLATFORMS[connectedPlatform as keyof typeof STORE_PLATFORMS]?.label ?? "Store")} connected
+                  </p>
                   <p className="text-[var(--color-muted-foreground)]">
                     <strong>{connectedShop}</strong> is connected. Orders are syncing in the background.
                   </p>
@@ -438,6 +872,7 @@ function OnboardingInner() {
                     setStep("choose");
                     setCsvStatus(null);
                     setConnectedShop("");
+                    setConnectedPlatform("");
                     setError(null);
                   }}
                 >

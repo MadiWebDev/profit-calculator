@@ -52,7 +52,7 @@ export const HELP_FAQS: HelpFaq[] = [
     category: "Getting started",
     question: "How do I connect my Shopify store?",
     answer:
-      "After you sign up, onboarding asks for your store domain. Enter it as your-store.myshopify.com, then approve the connection on Shopify's OAuth page. Once approved you are sent back to the dashboard and your orders start syncing. You can add another store later from Dashboard → Stores, within your plan's store limit. No Shopify store, or want historical data first? Use the CSV import on the same onboarding screen.",
+      "After you sign up, onboarding asks for your store domain. Enter it as your-store.myshopify.com, then approve the connection on Shopify's OAuth page. Once approved you are sent back to the dashboard and your orders start syncing. You can add another store later from Dashboard → Stores, within your plan's store limit. Selling elsewhere? The same onboarding screen also connects Amazon, Etsy, eBay and WooCommerce stores, and offers a CSV import if you want historical data first.",
   },
   {
     id: "import-historical-orders",
