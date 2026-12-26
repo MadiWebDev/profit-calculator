@@ -28,6 +28,7 @@ import { useRole } from "@/components/dashboard/RoleContext";
 import { useCurrency } from "@/components/dashboard/CurrencyContext";
 import { useDisplayTimezone } from "@/components/dashboard/TimezoneContext";
 import type { PeriodSummary } from "@/lib/profit-engine";
+import { platformIcon, platformLabel } from "@/lib/store-platforms";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -118,10 +119,6 @@ interface OverviewData {
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
-
-const PLATFORM_ICON: Record<string, string> = {
-  shopify: "🛍️", csv_manual: "📄",
-};
 
 const STATUS_COLOR: Record<string, string> = {
   fulfilled: "text-green-600 dark:text-green-400",
@@ -262,7 +259,7 @@ function OnboardingChecklist({ hasOrders, storesConnected, hasGoals, hasCogs, ha
   );
 
   const items = [
-    { id: "store",  label: "Connect a store",          desc: "Sync your Shopify store", href: "/onboarding",          done: storesConnected },
+    { id: "store",  label: "Connect a store",          desc: "Sync your store orders", href: "/onboarding",          done: storesConnected },
     { id: "orders", label: "Import your first orders", desc: "Upload CSV or sync from your store", href: "/dashboard/orders",    done: hasOrders },
     { id: "cogs",   label: "Set product COGS",          desc: "Accurate margins need accurate costs", href: "/dashboard/products", done: hasCogs },
     { id: "ads",    label: "Connect ad accounts",       desc: "Attribute spend to profit",            href: "/dashboard/ad-spend", done: hasAds },
@@ -524,7 +521,7 @@ export function OverviewClient({ data }: { data: OverviewData }) {
         <OnboardingChecklist hasOrders={false} storesConnected={false} hasGoals={false} hasCogs={false} hasAds={false} hasCouriers={false} />
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
           {[
-            { step: "1", title: "Connect a Store",   desc: "Pull orders automatically from your Shopify store.", href: "/onboarding",       cta: "Connect now",   primary: true  },
+            { step: "1", title: "Connect a Store",   desc: "Pull orders automatically from your connected store.", href: "/onboarding",       cta: "Connect now",   primary: true  },
             { step: "2", title: "Import via CSV",     desc: "Upload any order export file and start seeing profit data.",    href: "/dashboard/orders", cta: "Import CSV",    primary: false },
             { step: "3", title: "Set Profit Goals",   desc: "Define monthly targets and track progress against them.",       href: "/dashboard/goals",  cta: "Set goals",     primary: false },
           ].map(({ step, title, desc, href, cta, primary }) => (
@@ -1070,11 +1067,11 @@ export function OverviewClient({ data }: { data: OverviewData }) {
                 {stores.map((s) => (
                   <div key={s.id} className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-[var(--color-border)] last:border-0">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-base leading-none flex-shrink-0">{PLATFORM_ICON[s.platform] ?? "🏪"}</span>
+                      <span className="text-base leading-none flex-shrink-0">{platformIcon(s.platform)}</span>
                       <div className="min-w-0">
                         <p className="font-medium text-[var(--color-foreground)] truncate">{s.name}</p>
                         <p className="text-[var(--color-muted-foreground)] truncate">
-                          {s.ordersCount.toLocaleString()} orders
+                          {platformLabel(s.platform)} · {s.ordersCount.toLocaleString()} orders
                           {s.lastSyncAt && <> · {formatDateFull(s.lastSyncAt)}</>}
                         </p>
                       </div>

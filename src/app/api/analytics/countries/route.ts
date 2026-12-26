@@ -8,7 +8,7 @@ import { NextResponse } from "next/server";
 import { getReportContext, loadReportOrders, csvResponse } from "@/lib/report-server";
 import { summarizeOrders, groupOrders } from "@/lib/parity-reports";
 
-export function suggestedAction(row: { netMargin: number; rtoRate: number; adSpend: number; revenue: number }): string {
+function suggestedAction(row: { netMargin: number; rtoRate: number; adSpend: number; revenue: number }): string {
   if (row.netMargin < 0) return row.adSpend > 0 ? "Stop ads there until margin recovers" : "Raise shipping rate or change courier";
   if (row.rtoRate > 20) return "Change courier / require prepaid in this country";
   if (row.netMargin < 10) return "Raise shipping rate";
