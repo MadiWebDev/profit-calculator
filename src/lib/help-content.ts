@@ -52,7 +52,7 @@ export const HELP_FAQS: HelpFaq[] = [
     category: "Getting started",
     question: "How do I connect my Shopify store?",
     answer:
-      "After you sign up, onboarding asks for your store domain. Enter it as your-store.myshopify.com, then approve the connection on Shopify's OAuth page. Once approved you are sent back to the dashboard and your orders start syncing. You can add another store later from Dashboard → Stores, within your plan's store limit. Selling elsewhere? The same onboarding screen also connects Amazon, Etsy, eBay and WooCommerce stores, and offers a CSV import if you want historical data first.",
+      "After you sign up, onboarding asks for your store domain. Enter it as your-store.myshopify.com, then approve the connection on Shopify's OAuth page. Once approved you are sent back to the dashboard and your orders start syncing. You can add another store later from Dashboard → Stores, within your plan's store limit. Selling elsewhere? The same onboarding screen also connects Amazon, Etsy, eBay, WooCommerce, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce stores, and offers a CSV import if you want historical data first.",
   },
   {
     id: "import-historical-orders",
@@ -103,7 +103,7 @@ export const HELP_FAQS: HelpFaq[] = [
     category: "Connecting stores & ads",
     question: "Which platforms does the profit tracker support?",
     answer:
-      "Shopify (OAuth), plus CSV import for historical orders. More native integrations are being added regularly.",
+      "Shopify, Amazon, Etsy, eBay, WooCommerce, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce — connect from onboarding and orders (plus marketplace fees where the platform reports them) sync automatically. CSV import is available for historical orders. Some marketplaces need the platform's app approval before stores can connect; the connect screen says so honestly when that's the case.",
   },
   {
     id: "connect-meta",

@@ -1,7 +1,8 @@
 # Store integrations — owner setup
 
-Phase 1 store connectors on top of Shopify: **Amazon, Etsy, eBay and
-WooCommerce**, plus CSV import. Merchants connect from onboarding
+Store connectors on top of Shopify — Phase 1: **Amazon, Etsy, eBay and
+WooCommerce**; Phase 2: **Walmart Marketplace, TikTok Shop, AliExpress,
+Daraz / Lazada, Mercado Libre and BigCommerce** — plus CSV import. Merchants connect from onboarding
 (Settings → Connected Stores → Add Store lands there too); cron and the
 manual "Sync now" button share one dispatch
 (`src/lib/sync/dispatch.ts`), and the platform registry of record is
@@ -19,6 +20,12 @@ nothing fake-syncs, and no connect button dead-ends.
 | Etsy | OAuth2 + PKCE | `ETSY_CLIENT_ID`, `ETSY_CLIENT_SECRET` | Polling sync (Etsy has no webhooks) | Payment-account ledger entries, linked only when a receipt reference is present — unlinked fees are logged, never allocated |
 | eBay | OAuth2 (RuName redirect), marketplace chosen at connect | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_RUNAME` (+ `EBAY_VERIFICATION_TOKEN` for the mandatory account-deletion webhook) | Polling sync; account-deletion webhook only | Marketplace fees/refunds via Sell Finances API (managed-payments sellers), trailing 45-day window |
 | WooCommerce | Per-store REST API consumer key/secret (no app credentials) | None | Auto-registered order webhooks (Read/Write keys) + sync | Order `fee_lines` only — gateway fees live in plugins, usually 0 |
+| Walmart Marketplace | Solution-provider OAuth 2.0, market chosen at connect (US/CA/MX) | `WALMART_CLIENT_ID`, `WALMART_CLIENT_SECRET` (+ optional `WALMART_CONSUMER_CHANNEL_TYPE`) | Polling sync | Referral commission from reconciliation reports (US only), partial-merged; CA/MX fees stay unknown |
+| TikTok Shop | Partner Center OAuth (public-app `service_id` or custom-app `app_key`) | `TIKTOK_SHOP_APP_KEY`, `TIKTOK_SHOP_APP_SECRET` (+ optional `TIKTOK_SHOP_SERVICE_ID`) | Order-status webhook + sync | Settlement fees from Finance statements (`fee_tax_amount`), partial-merged |
+| AliExpress | IOP OAuth (approval-gated) | `ALIEXPRESS_APP_KEY`, `ALIEXPRESS_APP_SECRET` | Polling sync | Commission/fee fields only when present on the order payload; never estimated |
+| Daraz / Lazada | Open Platform OAuth, country chosen at connect (11 countries) | `DARAZ_APP_KEY`, `DARAZ_APP_SECRET` | Polling sync | Commission/payment/shipping fees from finance transaction details, partial-merged |
+| Mercado Libre | OAuth, country/site chosen at connect (12 sites) | `MERCADOLIBRE_CLIENT_ID`, `MERCADOLIBRE_CLIENT_SECRET` | Notifications (orders_v2/payments, re-fetched) + sync | `order_items[].sale_fee` per line |
+| BigCommerce | Single-click app OAuth (semi-permanent token) | `BIGCOMMERCE_CLIENT_ID`, `BIGCOMMERCE_CLIENT_SECRET` | Auto-registered order webhook + sync | None yet (order payloads carry no gateway fee) |
 | CSV / Manual | File upload | None | Manual import | From the imported file only |
 
 Shared behaviour: first sync backfills 365 days (bounded per run; a
@@ -42,11 +49,23 @@ redeploy:
 - [ ] `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_RUNAME`,
       `EBAY_VERIFICATION_TOKEN`
 - [ ] WooCommerce: nothing — merchants paste per-store keys.
+- [ ] `WALMART_CLIENT_ID`, `WALMART_CLIENT_SECRET` (optional:
+      `WALMART_CONSUMER_CHANNEL_TYPE`, issued at Solution Provider
+      onboarding)
+- [ ] `TIKTOK_SHOP_APP_KEY`, `TIKTOK_SHOP_APP_SECRET` (optional:
+      `TIKTOK_SHOP_SERVICE_ID` for a public app's authorize URL)
+- [ ] `ALIEXPRESS_APP_KEY`, `ALIEXPRESS_APP_SECRET`
+- [ ] `DARAZ_APP_KEY`, `DARAZ_APP_SECRET`
+- [ ] `MERCADOLIBRE_CLIENT_ID`, `MERCADOLIBRE_CLIENT_SECRET`
+- [ ] `BIGCOMMERCE_CLIENT_ID`, `BIGCOMMERCE_CLIENT_SECRET`
 
 Platform approvals that gate *other* merchants connecting (owner's own
 store works sooner): Amazon SP-API app review, Etsy Commercial Access,
-eBay production keyset + account-deletion endpoint. Details and honest
-limits per platform below.
+eBay production keyset + account-deletion endpoint, Walmart approved
+Solution Provider onboarding, TikTok Shop Partner Center app review,
+AliExpress developer + app-category + permission-group approval, Daraz /
+Lazada app approval per country, BigCommerce marketplace approval.
+Details and honest limits per platform below.
 
 <!-- BEGIN amazon -->
 ## Amazon (Selling Partner API)
@@ -407,11 +426,192 @@ consumer secret in `Store.refreshToken`).
   rather than skipping orders.
 <!-- END woocommerce -->
 
-## Phase 2 candidates (not built)
+## Walmart Marketplace
 
-- **More platforms:** TikTok Shop, Walmart Marketplace, Magento/Adobe
-  Commerce, BigCommerce, Squarespace, Wix — each is one registry entry,
-  one sync module and one dispatch loader by design.
+### Owner setup (one-time, before any seller can connect)
+
+Walmart requires third-party integrations to be an **approved Solution
+Provider** using OAuth 2.0 — Delegated Access (per-seller keys) is closed
+to new partners, and client-credentials only reaches your own account, so
+neither is offered.
+
+1. Apply / register at developer.walmart.com (Marketplace Solution
+   Provider onboarding) and create the app.
+2. Set **Auth Callback URL** to
+   `https://getprofitcalc.com/api/stores/walmart/callback` and the
+   **App Log-in URL** to `https://getprofitcalc.com/onboarding`
+   (Seller-Center-initiated installs forward `walmartCallbackUri` /
+   `clientType`, which onboarding passes through).
+3. Set `WALMART_CLIENT_ID` / `WALMART_CLIENT_SECRET` in Vercel (plus
+   `WALMART_CONSUMER_CHANNEL_TYPE` if Walmart issued one), redeploy.
+
+Merchants pick US/CA/MX at connect and authorise in Seller Center;
+access tokens last 15 minutes, refresh tokens 1 year (stored encrypted).
+
+### Honest limits
+
+- Orders are only available for the last **180 days** (API limit);
+  incremental sync re-scans 45 days because there is no modified-since
+  filter.
+- Referral commission comes from reconciliation reports and is **US
+  only** — CA/MX order fees stay unknown (never estimated), and US fees
+  appear only after settlement posts.
+- No shop-name API in this flow; stores are named
+  `Walmart seller <sellerId>`. Disconnect is local; sellers revoke in
+  Seller Center → Apps.
+
+## TikTok Shop
+
+### Owner setup (one-time)
+
+1. Create the app in TikTok Shop **Partner Center**
+   (partner.tiktokshop.com), Connector category, with **order** and
+   **finance information** permissions; pass app review before arbitrary
+   sellers can authorise (your own shop works sooner, like Amazon).
+2. Register redirect URI
+   `https://getprofitcalc.com/api/stores/tiktokshop/callback` and
+   webhook URL `https://getprofitcalc.com/api/webhooks/tiktokshop`
+   subscribed to **ORDER_STATUS_CHANGE** only.
+3. Set `TIKTOK_SHOP_APP_KEY` / `TIKTOK_SHOP_APP_SECRET` in Vercel. For a
+   public app also set `TIKTOK_SHOP_SERVICE_ID` (uses the
+   `services.tiktokshop.com/open/authorize` flow; US sellers pick
+   "United States" at connect). Without it, the custom-app `app_key`
+   authorize URL is used. Redeploy.
+
+One authorisation can cover several shops — each becomes its own Store
+(shop cipher + region stored per store). Access tokens last ~7 days;
+refresh tokens rotate and are persisted before use.
+
+### Honest limits
+
+- Settlement `fee_tax_amount` bundles fee-related taxes and is reported
+  whole as the real settled deduction. Net settled shipping cost is not
+  written to merchant-owned shipping cost.
+- Tax-inclusive markets without a reported tax split keep embedded tax
+  in gross revenue; platform-funded discount reimbursement is not added.
+- Deauthorization notices are acknowledged/logged, not acted on —
+  disconnect from Settings.
+
+## AliExpress
+
+### Owner setup (one-time, approval-gated like Amazon)
+
+1. Register as a developer at openservice.aliexpress.com and pass
+   developer-profile review.
+2. Create the app in the right category — **Seller-inhouse Developer**
+   for your own shop, **ISV/ERP** for third-party shops (self-developed
+   apps may bind only legally-related, whitelisted shops) — and activate
+   the seller-order API permission groups.
+3. Register redirect URI
+   `https://getprofitcalc.com/api/stores/aliexpress/callback` (exact
+   match), set `ALIEXPRESS_APP_KEY` / `ALIEXPRESS_APP_SECRET` in Vercel,
+   redeploy.
+
+Env vars alone do **not** enable seller orders: until the permission
+groups are active, sync surfaces a typed permission error, never a fake
+success.
+
+### Honest limits
+
+- Commission/platform fees are taken only when present on the order
+  payload; the settlement-period finance API is the documented late-fee
+  source and is **not wired yet** (needs its own permission group), so
+  fees often stay unknown.
+- Incremental sync re-scans 45 days by creation date; status changes on
+  older orders are not re-scanned. Refresh does not extend the refresh
+  window — at its end the seller re-authorises.
+- Store currency is left unset at connect (orders carry their own).
+
+## Daraz / Lazada
+
+### Owner setup (one-time)
+
+1. Create the app on the Daraz / Lazada Open Platform
+   (open.lazada.com) and get it approved for the countries you want live:
+   Daraz PK/BD/LK/NP/MM and Lazada SG/MY/TH/VN/PH/ID.
+2. Register redirect URI
+   `https://getprofitcalc.com/api/stores/daraz/callback`.
+3. Set `DARAZ_APP_KEY` / `DARAZ_APP_SECRET` in Vercel and redeploy. One
+   key pair is read for all countries — if separate apps are issued per
+   venture, the pair must belong to an app approved for the countries
+   merchants connect.
+
+Merchants pick their country at connect (default Pakistan); one
+connection = one country, connect each separately. Fees (commission,
+payment, shipping-charged) come from finance transaction details and are
+partial-merged by order id.
+
+### Honest limits
+
+- Fees are only as complete as the finance window (180-day incremental,
+  365-day backfill chunks); older orders' fees stay unknown, never
+  estimated.
+- Polling only (no push notifications wired). Buyer PII may arrive
+  masked under Lazada's encryption rollout and is stored as received.
+
+## Mercado Libre
+
+### Owner setup (one-time)
+
+1. Register the application at developers.mercadolibre.com with **read**
+   permissions + **`offline_access`**, and **PKCE off** (confidential
+   client flow).
+2. Register redirect URI
+   `https://getprofitcalc.com/api/stores/mercadolibre/callback` and
+   notifications callback `https://getprofitcalc.com/api/webhooks/mercadolibre`
+   with topics **orders_v2** and **payments**.
+3. Set `MERCADOLIBRE_CLIENT_ID` / `MERCADOLIBRE_CLIENT_SECRET` in
+   Vercel, redeploy.
+
+Merchants pick their country (12 sites: MLA/MLB/MLM/MLC/MCO/MLU/MPE/MLV/
+MEC/MCR/MPA/MRD); one store per seller + site. Access tokens last 6
+hours; refresh tokens are single-use, rotate, and are persisted before
+use. Notifications are unsigned, so they are treated as hints only: the
+order is re-fetched with the store's token and seller-verified before
+anything is written.
+
+### Honest limits
+
+- The seller's own Mercado Envíos shipping cost is not reliably on the
+  order payload — shipping cost stays merchant-entered.
+- Mercado-Libre-funded vs seller-funded coupons are not distinguished;
+  coupons are treated as discounts (buyer-paid basis).
+- Tax-inclusive prices with unreported embedded tax cannot be split out.
+
+## BigCommerce
+
+### Owner setup (one-time)
+
+1. Create the app in the BigCommerce Developer Portal with read-only
+   scopes: **Orders**, **Products**, **Information & Settings**.
+2. Set the Auth Callback URI to
+   `https://getprofitcalc.com/api/stores/bigcommerce/callback`.
+3. Set `BIGCOMMERCE_CLIENT_ID` / `BIGCOMMERCE_CLIENT_SECRET` in Vercel,
+   redeploy. Draft apps install only on your own stores; other merchants
+   need BigCommerce marketplace approval.
+
+Merchants connect **from GetProfitCalc onboarding**, not from the
+BigCommerce app marketplace (marketplace-initiated installs arrive
+without workspace context and are rejected with guidance). Tokens are
+semi-permanent (no refresh); a 401 marks the store reconnect-needed.
+An order webhook is auto-registered on connect and deleted on
+disconnect; cron sync is the safety net.
+
+### Honest limits
+
+- No Load/Uninstall/Remove-User callbacks yet — a marketplace listing
+  will need them; uninstall is detected via 401 → reconnect.
+- No gateway fees (not in order payloads), no variants, no
+  shipping-address geo (sub-resource not fetched). Catalogue sync never
+  overwrites merchant-entered COGS.
+
+
+## Phase 3 candidates (not built)
+
+- **More platforms:** Magento/Adobe Commerce, Squarespace, Wix,
+  PrestaShop, Shopee, Zalando, Kaufland, Allegro, Bol.com, Trendyol,
+  Noon, Jumia — each is one registry entry, one sync module and one
+  dispatch loader by design.
 - **Amazon:** catalogue sync, SQS notifications instead of polling,
   restricted-data (PII) approval if a real need appears.
 - **Etsy:** shop-level fee expense for unlinked ledger entries once
