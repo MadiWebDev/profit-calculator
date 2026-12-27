@@ -15,7 +15,69 @@ import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { STORE_PLATFORMS } from "@/lib/store-platforms";
 
-type Step = "choose" | "shopify" | "amazon" | "etsy" | "ebay" | "woocommerce" | "csv" | "done";
+type Phase2Platform = "walmart" | "tiktokshop" | "aliexpress" | "daraz" | "mercadolibre" | "bigcommerce";
+type Step = "choose" | "shopify" | "amazon" | "etsy" | "ebay" | "woocommerce" | Phase2Platform | "csv" | "done";
+
+const PHASE2_PLATFORMS: Phase2Platform[] = [
+  "walmart", "tiktokshop", "aliexpress", "daraz", "mercadolibre", "bigcommerce",
+];
+const CONNECTABLE_PLATFORMS = [
+  "shopify", "amazon", "etsy", "ebay", "woocommerce", ...PHASE2_PLATFORMS,
+];
+
+/** Phase 2 OAuth platforms share one connect step; selectors/body differ. */
+const PHASE2_UI: Record<Phase2Platform, {
+  blurb: string;
+  selectorLabel?: string;
+  selectorOptions?: readonly { id: string; label: string }[];
+  defaultChoice?: string;
+  bodyKey?: string;
+  notConfiguredNote: string;
+}> = {
+  walmart: {
+    blurb: "We'll redirect you to Walmart Seller Center to authorise the connection. Orders sync automatically; referral commission arrives from Walmart's reconciliation reports after settlement.",
+    selectorLabel: "Walmart market",
+    selectorOptions: STORE_PLATFORMS.walmart.marketplaces,
+    defaultChoice: "us",
+    bodyKey: "market",
+    notConfiguredNote: "Walmart requires an approved Solution Provider app before merchants can connect.",
+  },
+  tiktokshop: {
+    blurb: "We'll redirect you to TikTok Shop to authorise the connection. Orders sync automatically and settlement fees are imported from TikTok's finance statements.",
+    selectorLabel: "Seller region",
+    selectorOptions: [
+      { id: "", label: "Global (non-US)" },
+      { id: "US", label: "United States" },
+    ],
+    defaultChoice: "",
+    bodyKey: "region",
+    notConfiguredNote: "TikTok Shop requires a Partner Center app that has passed review before arbitrary sellers can connect.",
+  },
+  aliexpress: {
+    blurb: "We'll redirect you to AliExpress to authorise the connection. Seller orders then sync automatically.",
+    notConfiguredNote: "AliExpress requires developer, app-category and API permission-group approval — setting the env vars alone does not enable seller orders.",
+  },
+  daraz: {
+    blurb: "Pick your country, then we'll redirect you to Daraz / Lazada to authorise the connection. Orders and finance fees (commission, payment and shipping fees) sync automatically. Connect each country separately.",
+    selectorLabel: "Country",
+    selectorOptions: STORE_PLATFORMS.daraz.marketplaces,
+    defaultChoice: "PK",
+    bodyKey: "region",
+    notConfiguredNote: "Daraz / Lazada requires an approved Open Platform app for your country.",
+  },
+  mercadolibre: {
+    blurb: "Pick your country, then we'll redirect you to Mercado Libre to authorise the connection. Orders and marketplace sale fees sync automatically. Connect each country separately.",
+    selectorLabel: "Country",
+    selectorOptions: STORE_PLATFORMS.mercadolibre.marketplaces,
+    defaultChoice: "MLA",
+    bodyKey: "site",
+    notConfiguredNote: "Mercado Libre requires a registered developer application.",
+  },
+  bigcommerce: {
+    blurb: "We'll redirect you to BigCommerce to authorise read-only access to orders and products. Orders then sync automatically. Connect from here (not from the BigCommerce app marketplace) so the store links to your workspace.",
+    notConfiguredNote: "BigCommerce requires a registered developer app; other merchants' stores need marketplace approval.",
+  },
+};
 
 /** Onboarding checklist: connect store, import
  * data, set costs, connect ads, connect couriers. */
@@ -33,6 +95,12 @@ const PLATFORMS = [
   { id: "etsy",        label: "Etsy",        icon: Store,       desc: "Connect via OAuth — receipts sync automatically" },
   { id: "ebay",        label: "eBay",        icon: Tag,         desc: "Connect via eBay OAuth — orders and marketplace fees sync automatically" },
   { id: "woocommerce", label: "WooCommerce", icon: Globe,       desc: "Connect with REST API keys — orders sync automatically" },
+  { id: "walmart",     label: "Walmart Marketplace", icon: Store, desc: "Connect Seller Center (US/CA/MX) — orders and commission sync automatically" },
+  { id: "tiktokshop",  label: "TikTok Shop", icon: ShoppingBag, desc: "Connect via OAuth — orders and settlement fees sync automatically" },
+  { id: "aliexpress",  label: "AliExpress",  icon: Globe,       desc: "Connect your seller account — orders sync automatically" },
+  { id: "daraz",       label: "Daraz / Lazada", icon: Package,  desc: "Connect your country store — orders and finance fees sync automatically" },
+  { id: "mercadolibre", label: "Mercado Libre", icon: Tag,      desc: "Connect your country account — orders and sale fees sync automatically" },
+  { id: "bigcommerce", label: "BigCommerce", icon: Store,       desc: "Connect via OAuth — orders and products sync automatically" },
   { id: "csv",         label: "CSV Upload",  icon: Upload,      desc: "Upload a CSV export from your store" },
 ];
 
@@ -72,6 +140,22 @@ const ERROR_MESSAGES: Record<string, string> = {
   no_etsy_shop:          "That Etsy account has no shop. Sign in with the account that owns your Etsy shop.",
   shop_lookup_failed:    "We couldn't read your Etsy shop details. Please try connecting again.",
   access_denied:         "The connection was cancelled on the provider's consent screen. Please try again.",
+  walmart_denied:        "Walmart authorisation was declined. Please try again and approve access.",
+  walmart_oauth_failed:  "Walmart returned an error during authorisation. Please try again.",
+  tiktokshop_denied:     "TikTok Shop authorisation was declined. Please try again and approve access.",
+  tiktokshop_oauth_failed: "TikTok Shop returned an error during authorisation. Please try again.",
+  no_tiktokshop_shop:    "That TikTok account has no shop. Sign in with the account that owns your TikTok Shop.",
+  aliexpress_denied:     "AliExpress authorisation was declined. Please try again and approve access.",
+  aliexpress_oauth_failed: "AliExpress returned an error during authorisation. Please try again.",
+  no_aliexpress_shop:    "That AliExpress account has no seller shop. Sign in with your seller account.",
+  daraz_denied:          "Daraz / Lazada authorisation was declined. Please try again and approve access.",
+  daraz_oauth_failed:    "Daraz / Lazada returned an error during authorisation. Please try again.",
+  no_daraz_seller:       "That account has no Daraz / Lazada seller shop in the country you picked.",
+  mercadolibre_denied:   "Mercado Libre authorisation was declined. Please try again and approve access.",
+  unsupported_site:      "That Mercado Libre country isn't supported yet. Pick another country.",
+  bigcommerce_denied:    "BigCommerce authorisation was declined. Please try again and approve access.",
+  bigcommerce_oauth_failed: "BigCommerce returned an error during authorisation. Please try again.",
+  bigcommerce_install_from_app: "Installed from BigCommerce? Connect from here instead, so the store links to your workspace.",
 };
 
 const EBAY_ERROR_KEYS = new Set(["access_denied"]);
@@ -123,6 +207,14 @@ function OnboardingInner() {
   const [wooConsumerSecret, setWooConsumerSecret] = useState("");
 
 
+  // Phase 2 OAuth platforms (shared step)
+  const [phase2Config, setPhase2Config] = useState<
+    Partial<Record<Phase2Platform, { configured: boolean; missingEnvVars: string[] }>>
+  >({});
+  const [phase2Choice, setPhase2Choice] = useState<Partial<Record<Phase2Platform, string>>>({});
+  // Walmart Seller-Center-initiated entry forwards these to the auth POST.
+  const [walmartEntry, setWalmartEntry] = useState<{ walmartCallbackUri?: string; clientType?: string }>({});
+
   // CSV
   const [csvFile,    setCsvFile]    = useState<File | null>(null);
   const [csvStoreName, setCsvStoreName] = useState("");
@@ -135,8 +227,17 @@ function OnboardingInner() {
     const errKey    = searchParams.get("error");
     const shop      = searchParams.get("shop");
     const platform  = searchParams.get("platform");
+    const walmartCallbackUri = searchParams.get("walmartCallbackUri");
+    const clientType = searchParams.get("clientType");
+    if (walmartCallbackUri || clientType) {
+      setWalmartEntry({
+        ...(walmartCallbackUri ? { walmartCallbackUri } : {}),
+        ...(clientType ? { clientType } : {}),
+      });
+      setStep("walmart");
+    }
 
-    if (connected && ["shopify", "amazon", "etsy", "ebay", "woocommerce"].includes(connected)) {
+    if (connected && CONNECTABLE_PLATFORMS.includes(connected)) {
       setConnectedShop(shop ?? "");
       setConnectedPlatform(connected);
       setStep("done");
@@ -144,7 +245,7 @@ function OnboardingInner() {
       const msg = ERROR_MESSAGES[errKey] ?? `Connection failed (${errKey}). Please try again.`;
       setError(msg);
       setStep(
-        platform && ["shopify", "amazon", "etsy", "ebay", "woocommerce"].includes(platform)
+        platform && CONNECTABLE_PLATFORMS.includes(platform)
           ? (platform as Step)
           : ETSY_ERROR_KEYS.has(errKey) ? "etsy"
           : EBAY_ERROR_KEYS.has(errKey) ? "ebay" : "shopify"
@@ -378,6 +479,72 @@ function OnboardingInner() {
     }
   };
 
+  // Phase 2: probe server configuration when a platform step opens so a
+  // not-configured deployment says so honestly (missing env vars + the
+  // provider approval note) instead of failing at redirect time.
+  useEffect(() => {
+    if (!PHASE2_PLATFORMS.includes(step as Phase2Platform)) return;
+    const platform = step as Phase2Platform;
+    if (phase2Config[platform]) return;
+    let cancelled = false;
+    fetch(`/api/stores/${platform}/auth`)
+      .then((res) => res.json())
+      .then((json) => {
+        if (!cancelled && typeof json?.configured === "boolean") {
+          setPhase2Config((prev) => ({
+            ...prev,
+            [platform]: {
+              configured: json.configured,
+              missingEnvVars: Array.isArray(json.missingEnvVars) ? json.missingEnvVars : [],
+            },
+          }));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPhase2Config((prev) => ({ ...prev, [platform]: { configured: false, missingEnvVars: [] } }));
+        }
+      });
+    return () => { cancelled = true; };
+  }, [step, phase2Config]);
+
+  const connectPhase2 = async (platform: Phase2Platform) => {
+    const ui = PHASE2_UI[platform];
+    const choice = phase2Choice[platform] ?? ui.defaultChoice ?? "";
+    const body: Record<string, string> = {};
+    if (ui.bodyKey && choice) body[ui.bodyKey] = choice;
+    if (platform === "walmart") Object.assign(body, walmartEntry);
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/stores/${platform}/auth`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (Array.isArray(json.missingEnvVars) || Array.isArray(json.missing)) {
+          setPhase2Config((prev) => ({
+            ...prev,
+            [platform]: { configured: false, missingEnvVars: json.missingEnvVars ?? json.missing ?? [] },
+          }));
+        }
+        setError(json.error ?? `Failed to start ${STORE_PLATFORMS[platform].label} connection.`);
+        return;
+      }
+      if (json.oauthUrl) {
+        window.location.href = json.oauthUrl;
+      } else {
+        setError("No authorisation URL returned.");
+      }
+    } catch {
+      setError("Network error — please check your connection and try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const importCSV = async () => {
     if (!csvFile)              { setError("Select a CSV file to upload.");  return; }
     if (!csvStoreName.trim())  { setError("Enter a store name.");           return; }
@@ -452,6 +619,12 @@ function OnboardingInner() {
     etsy:        "Connect Etsy",
     ebay:        "Connect eBay",
     woocommerce: "Connect WooCommerce",
+    walmart:     "Connect Walmart Marketplace",
+    tiktokshop:  "Connect TikTok Shop",
+    aliexpress:  "Connect AliExpress",
+    daraz:       "Connect Daraz / Lazada",
+    mercadolibre: "Connect Mercado Libre",
+    bigcommerce: "Connect BigCommerce",
     csv:         "Import via CSV",
     done:        "You're all set! 🎉",
   };
@@ -776,6 +949,63 @@ function OnboardingInner() {
               </div>
             </div>
           )}
+
+          {/* ── Phase 2 OAuth platforms (shared step) ── */}
+          {PHASE2_PLATFORMS.includes(step as Phase2Platform) && (() => {
+            const platform = step as Phase2Platform;
+            const ui = PHASE2_UI[platform];
+            const config = phase2Config[platform];
+            const label = STORE_PLATFORMS[platform].label;
+            return (
+              <div className="space-y-5">
+                <p className="text-sm text-[var(--color-muted-foreground)]">{ui.blurb}</p>
+                {config && !config.configured && (
+                  <div className="flex items-start gap-3 rounded-lg bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+                    <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+                    <span>
+                      {label} connection isn&apos;t configured on this server yet
+                      {config.missingEnvVars.length > 0 && (
+                        <> — missing <code className="font-mono text-xs">{config.missingEnvVars.join(", ")}</code></>
+                      )}
+                      . {ui.notConfiguredNote}
+                    </span>
+                  </div>
+                )}
+                {ui.selectorLabel && ui.selectorOptions && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor={`${platform}-choice`}>{ui.selectorLabel}</Label>
+                    <select
+                      id={`${platform}-choice`}
+                      value={phase2Choice[platform] ?? ui.defaultChoice ?? ""}
+                      onChange={(e) => {
+                        setPhase2Choice((prev) => ({ ...prev, [platform]: e.target.value }));
+                        setError(null);
+                      }}
+                      className="flex h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-sm text-[var(--color-foreground)]"
+                    >
+                      {ui.selectorOptions.map((m) => (
+                        <option key={m.id} value={m.id}>{m.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div className="flex gap-3">
+                  <Button
+                    onClick={() => connectPhase2(platform)}
+                    disabled={loading || config?.configured === false}
+                    className="gap-2 flex-1"
+                  >
+                    {loading
+                      ? <><Loader2 className="h-4 w-4 animate-spin" /> Redirecting to {label}…</>
+                      : <><ArrowRight className="h-4 w-4" /> Connect {label} via OAuth</>}
+                  </Button>
+                  <Button variant="outline" onClick={() => { setStep("choose"); setError(null); }}>
+                    <ArrowLeft className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* ── CSV ── */}
           {step === "csv" && (

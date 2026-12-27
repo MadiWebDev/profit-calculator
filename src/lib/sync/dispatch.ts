@@ -30,6 +30,12 @@ export const STORE_SYNC_LOADERS: Partial<Record<StorePlatform, SyncLoader>> = {
   etsy: async () => (await import("@/lib/sync/etsy")).syncEtsyStore,
   ebay: async () => (await import("@/lib/sync/ebay")).syncEbayStore,
   woocommerce: async () => (await import("@/lib/sync/woocommerce")).syncWooCommerceStore,
+  walmart: async () => (await import("@/lib/sync/walmart")).syncWalmartStore,
+  tiktokshop: async () => (await import("@/lib/sync/tiktokshop")).syncTikTokShopStore,
+  aliexpress: async () => (await import("@/lib/sync/aliexpress")).syncAliExpressStore,
+  daraz: async () => (await import("@/lib/sync/daraz")).syncDarazStore,
+  mercadolibre: async () => (await import("@/lib/sync/mercadolibre")).syncMercadoLibreStore,
+  bigcommerce: async () => (await import("@/lib/sync/bigcommerce")).syncBigCommerceStore,
 };
 
 /** Platforms cron should sync: registry-syncable AND a loader exists. */
