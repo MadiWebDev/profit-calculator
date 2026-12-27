@@ -24,6 +24,12 @@ export const STORE_PLATFORM_IDS = [
   "etsy",
   "ebay",
   "woocommerce",
+  "walmart",
+  "tiktokshop",
+  "aliexpress",
+  "daraz",
+  "mercadolibre",
+  "bigcommerce",
 ] as const;
 
 export type StorePlatform = (typeof STORE_PLATFORM_IDS)[number];
@@ -162,6 +168,32 @@ export const STORE_PLATFORMS: Record<StorePlatform, StorePlatformDef> = {
     callbackPath: "/api/stores/ebay/callback",
     syncable: true,
   },
+  walmart: {
+    id: "walmart",
+    label: "Walmart Marketplace",
+    icon: "⭐",
+    // Approved Solution Provider OAuth 2.0 (authorization code).
+    // Delegated Access (per-seller keys) is closed to new partners and
+    // client-credentials only reaches the credential owner's own
+    // account, so neither is offered. Optional
+    // WALMART_CONSUMER_CHANNEL_TYPE (WM_CONSUMER.CHANNEL.TYPE) is not
+    // listed: connect works without it.
+    authType: "oauth",
+    envVars: ["WALMART_CLIENT_ID", "WALMART_CLIENT_SECRET"],
+    // Walmart authorizes via app registration + seller consent, not scopes.
+    scopes: [],
+    regions: ["us", "ca", "mx"],
+    marketplaces: [
+      { id: "us", label: "Walmart.com (US)", region: "us" },
+      { id: "ca", label: "Walmart.ca (CA)", region: "ca" },
+      { id: "mx", label: "Walmart.com.mx (MX)", region: "mx" },
+    ],
+    feeNotes:
+      "Order payloads carry no commission; referral commission comes from the reconciliation report (reconFileJson, US only), partial-merged into transactionFees when it posts. CA/MX fees stay unknown (undefined) until a fee source exists — never estimated.",
+    connectPath: "/api/stores/walmart/auth",
+    callbackPath: "/api/stores/walmart/callback",
+    syncable: true,
+  },
   woocommerce: {
     id: "woocommerce",
     label: "WooCommerce",
@@ -175,6 +207,117 @@ export const STORE_PLATFORMS: Record<StorePlatform, StorePlatformDef> = {
       "WooCommerce core reports no gateway fee; transactionFees stays 0 unless the store's gateway meta provides one.",
     connectPath: "/api/stores/woocommerce/connect",
     callbackPath: null,
+    syncable: true,
+  },
+  tiktokshop: {
+    id: "tiktokshop",
+    label: "TikTok Shop",
+    icon: "🎵",
+    authType: "oauth",
+    envVars: ["TIKTOK_SHOP_APP_KEY", "TIKTOK_SHOP_APP_SECRET"],
+    // TikTok Shop authorizes via Partner Center app permissions
+    // (order + finance information), not OAuth scope strings.
+    // TIKTOK_SHOP_SERVICE_ID is optional: set it for a public app's
+    // service_id authorize URL; without it the custom-app app_key
+    // authorize URL is used.
+    scopes: [],
+    feeNotes:
+      "Platform commission / referral / transaction / affiliate fees arrive at settlement via Finance statements (fee_tax_amount per order transaction); sync partial-merges them into transactionFees. App review in Partner Center gates seller authorization, like Amazon SP-API review.",
+    connectPath: "/api/stores/tiktokshop/auth",
+    callbackPath: "/api/stores/tiktokshop/callback",
+    syncable: true,
+  },
+  aliexpress: {
+    id: "aliexpress",
+    label: "AliExpress",
+    icon: "🌐",
+    authType: "oauth",
+    envVars: ["ALIEXPRESS_APP_KEY", "ALIEXPRESS_APP_SECRET"],
+    // IOP authorizes via app category + API permission groups approved
+    // by AliExpress, not OAuth scopes. Seller access is approval-gated:
+    // developer review, app-category approval, then per-group activation
+    // (see src/lib/aliexpress.ts header).
+    scopes: [],
+    feeNotes:
+      "AliExpress commission/platform fees are deducted at settlement and are not reliably on order payloads; map commission/fee fields into transactionFees only when present, never estimate from category rates. Settlement-period finance API is the documented late-fee source (not wired yet).",
+    connectPath: "/api/stores/aliexpress/auth",
+    callbackPath: "/api/stores/aliexpress/callback",
+    syncable: true,
+  },
+  daraz: {
+    id: "daraz",
+    label: "Daraz / Lazada",
+    icon: "🧡",
+    authType: "oauth",
+    envVars: ["DARAZ_APP_KEY", "DARAZ_APP_SECRET"],
+    // Daraz/Lazada Open Platform authorizes by app category, not OAuth scopes.
+    scopes: [],
+    regions: ["PK", "BD", "LK", "NP", "MM", "SG", "MY", "TH", "VN", "PH", "ID"],
+    marketplaces: [
+      { id: "PK", label: "Daraz Pakistan", region: "PK" },
+      { id: "BD", label: "Daraz Bangladesh", region: "BD" },
+      { id: "LK", label: "Daraz Sri Lanka", region: "LK" },
+      { id: "NP", label: "Daraz Nepal", region: "NP" },
+      { id: "MM", label: "Shop.com.mm (Myanmar)", region: "MM" },
+      { id: "SG", label: "Lazada Singapore", region: "SG" },
+      { id: "MY", label: "Lazada Malaysia", region: "MY" },
+      { id: "TH", label: "Lazada Thailand", region: "TH" },
+      { id: "VN", label: "Lazada Vietnam", region: "VN" },
+      { id: "PH", label: "Lazada Philippines", region: "PH" },
+      { id: "ID", label: "Lazada Indonesia", region: "ID" },
+    ],
+    feeNotes:
+      "Commission / payment / shipping-charged fees come from /finance/transaction/details/get (signed amounts, debits negative); sync partial-merges them into transactionFees by order id and never estimates fees. One connection = one country (region stored as marketplaceId).",
+    connectPath: "/api/stores/daraz/auth",
+    callbackPath: "/api/stores/daraz/callback",
+    syncable: true,
+  },
+  mercadolibre: {
+    id: "mercadolibre",
+    label: "Mercado Libre",
+    icon: "🤝",
+    authType: "oauth",
+    envVars: ["MERCADOLIBRE_CLIENT_ID", "MERCADOLIBRE_CLIENT_SECRET"],
+    // Permissions (read + offline_access) are configured on the
+    // application in the Mercado Libre developer centre, not sent as
+    // an OAuth scope parameter. Consent host is per site/country —
+    // the merchant picks their site at connect time.
+    scopes: [],
+    marketplaces: [
+      { id: "MLA", label: "Mercado Libre Argentina (MLA)" },
+      { id: "MLB", label: "Mercado Livre Brasil (MLB)" },
+      { id: "MLM", label: "Mercado Libre México (MLM)" },
+      { id: "MLC", label: "Mercado Libre Chile (MLC)" },
+      { id: "MCO", label: "Mercado Libre Colombia (MCO)" },
+      { id: "MLU", label: "Mercado Libre Uruguay (MLU)" },
+      { id: "MPE", label: "Mercado Libre Perú (MPE)" },
+      { id: "MLV", label: "Mercado Libre Venezuela (MLV)" },
+      { id: "MEC", label: "Mercado Libre Ecuador (MEC)" },
+      { id: "MCR", label: "Mercado Libre Costa Rica (MCR)" },
+      { id: "MPA", label: "Mercado Libre Panamá (MPA)" },
+      { id: "MRD", label: "Mercado Libre República Dominicana (MRD)" },
+    ],
+    feeNotes:
+      "Marketplace fee is order_items[].sale_fee per line; map Σ sale_fee into transactionFees (payments[].marketplace_fee is the same fee — fallback only, never added). Access tokens live 6h; refresh tokens are single-use and rotate.",
+    connectPath: "/api/stores/mercadolibre/auth",
+    callbackPath: "/api/stores/mercadolibre/callback",
+    syncable: true,
+  },
+  bigcommerce: {
+    id: "bigcommerce",
+    label: "BigCommerce",
+    icon: "🏬",
+    authType: "oauth",
+    envVars: ["BIGCOMMERCE_CLIENT_ID", "BIGCOMMERCE_CLIENT_SECRET"],
+    scopes: [
+      "store_v2_orders_read_only",
+      "store_v2_products_read_only",
+      "store_v2_information_read_only",
+    ],
+    feeNotes:
+      "BigCommerce order payloads carry no gateway/platform fee; transactionFees is left unset on sync (preserving any merchant-entered fee) until a fee source is wired. Access tokens are semi-permanent — no refresh token; a 401 means reconnect.",
+    connectPath: "/api/stores/bigcommerce/auth",
+    callbackPath: "/api/stores/bigcommerce/callback",
     syncable: true,
   },
 };

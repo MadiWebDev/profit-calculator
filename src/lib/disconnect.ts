@@ -93,6 +93,7 @@ export async function revokeStoreTokens(store: {
   accessToken?: string | null;
   refreshToken?: string | null;
   domain?: string | null;
+  externalShopId?: string | null;
   metadata?: Record<string, unknown> | null;
 }): Promise<void> {
   const token = safeDecrypt(store.accessToken);
@@ -111,6 +112,16 @@ export async function revokeStoreTokens(store: {
       break;
     case "snapchat":
       await revokeSnapchatToken(token);
+      break;
+    case "aliexpress":
+      // IOP has no token-revocation endpoint wired; the seller can
+      // withdraw the app authorization in the AliExpress Open Platform
+      // console. Clearing our encrypted copies locally is the revocation.
+      logger.info("aliexpress disconnect: no provider revoke endpoint; local credentials cleared");
+    case "daraz":
+      // Daraz/Lazada Open Platform has no token-revocation endpoint;
+      // clearing our encrypted copies locally is the revocation.
+      logger.info("daraz disconnect: no provider revoke endpoint; local credentials cleared");
       break;
     case "woocommerce": {
       // No key-revocation endpoint (the merchant deletes the REST API key
@@ -135,14 +146,38 @@ export async function revokeStoreTokens(store: {
       logger.info("woocommerce disconnect: webhooks deleted best-effort; local credentials cleared");
       break;
     }
+    case "bigcommerce": {
+      // No token-revocation endpoint (the semi-permanent token dies
+      // on app uninstall in BigCommerce), but delete the order
+      // webhook we registered so the store stops POSTing to us.
+      // Best-effort: failure is non-fatal, local clearing still
+      // happens in the caller.
+      const metadata = (store.metadata ?? {}) as Record<string, unknown>;
+      const webhookIds = Array.isArray(metadata.webhookIds)
+        ? metadata.webhookIds.filter((id): id is number => typeof id === "number")
+        : [];
+      const storeHash =
+        store.externalShopId ??
+        (typeof metadata.storeHash === "string" ? metadata.storeHash : null);
+      if (token && storeHash && webhookIds.length > 0) {
+        const { deleteBigCommerceWebhooks } = await import("@/lib/bigcommerce");
+        await deleteBigCommerceWebhooks(storeHash, token, webhookIds);
+      }
+      logger.info("bigcommerce disconnect: webhooks deleted best-effort; local credentials cleared");
+      break;
+    }
     case "shopify":
     case "amazon":
     case "etsy":
     case "ebay":
+    case "walmart":
+    case "tiktokshop":
+    case "mercadolibre":
     case "csv_manual":
       // Store platforms: no provider revoke endpoint wired (Shopify tokens
-      // die on app uninstall; Amazon/Etsy/eBay connector phases may
-      // upgrade this if their provider offers revocation). Clearing our
+      // die on app uninstall; Walmart sellers revoke in Seller Center
+      // Apps; other connector phases may upgrade this if their provider
+      // offers revocation). Clearing our
       // encrypted copies locally is the revocation for now. Explicit
       // cases so store platforms can never fall through to ad-platform
       // revoke calls above.

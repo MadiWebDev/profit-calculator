@@ -37,10 +37,10 @@ export const config = {
      *   back after OAuth and the session cookie may not be present on the Edge.
      * - Shopify webhooks — verified by HMAC-SHA256 of the raw body inside the
      *   route handler (never by session cookie). Same for eBay/WooCommerce
-     *   webhooks and the Amazon/Etsy/eBay/WooCommerce store OAuth callbacks
+     *   webhooks and the Amazon/Etsy/eBay/WooCommerce/TikTok Shop store OAuth callbacks
      *   (Phase 1 foundation): providers redirect/post without our session
      *   cookie; each route handler validates state/signature itself.
      */
-    "/((?!_next/static|_next/image|getprofitcalc.png|sw\\.js|manifest\\.json|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|csv)$|api/auth|api/og|api/billing/webhook|api/webhooks/shopify|api/webhooks/ebay|api/webhooks/woocommerce|api/stores/shopify/callback|api/stores/amazon/callback|api/stores/etsy/callback|api/stores/ebay/callback|api/stores/woocommerce/callback|api/ad-accounts/tiktok/callback).*)",
+    "/((?!_next/static|_next/image|getprofitcalc.png|sw\\.js|manifest\\.json|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|csv)$|api/auth|api/og|api/billing/webhook|api/webhooks/shopify|api/webhooks/ebay|api/webhooks/woocommerce|api/webhooks/tiktokshop|api/webhooks/mercadolibre|api/webhooks/bigcommerce|api/stores/shopify/callback|api/stores/amazon/callback|api/stores/etsy/callback|api/stores/ebay/callback|api/stores/woocommerce/callback|api/stores/walmart/callback|api/stores/tiktokshop/callback|api/stores/aliexpress/callback|api/stores/daraz/callback|api/stores/mercadolibre/callback|api/stores/bigcommerce/callback|api/ad-accounts/tiktok/callback).*)",
   ],
 };

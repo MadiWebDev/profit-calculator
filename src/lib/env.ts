@@ -53,7 +53,8 @@ const EnvSchema = z
     SHOPIFY_CLIENT_SECRET: z.string().min(1).optional(),
 
 
-    // ── Store platforms (Phase 1: Amazon / Etsy / eBay; WooCommerce uses
+    // ── Store platforms (Phase 1: Amazon / Etsy / eBay; Phase 2: BigCommerce;
+    //    WooCommerce uses
     //    per-store consumer keys, no app-level vars) ─────────────────────
     AMAZON_SP_API_APP_ID: z.string().min(1).optional(),
     AMAZON_SP_API_CLIENT_ID: z.string().min(1).optional(),
@@ -67,6 +68,32 @@ const EnvSchema = z
     EBAY_RUNAME: z.string().min(1).optional(),
     /** Verification token for eBay's mandatory marketplace account-deletion endpoint (challenge hash). Optional — the endpoint answers 503 without it. */
     EBAY_VERIFICATION_TOKEN: z.string().min(1).optional(),
+    TIKTOK_SHOP_APP_KEY: z.string().min(1).optional(),
+    TIKTOK_SHOP_APP_SECRET: z.string().min(1).optional(),
+    /** Optional public-app service_id for the TikTok Shop authorize URL; without it the custom-app app_key authorize URL is used. */
+    TIKTOK_SHOP_SERVICE_ID: z.string().min(1).optional(),
+
+    // ── Store platforms (Phase 2: Walmart Marketplace solution-provider
+    //    OAuth; consumer channel type is issued at onboarding, optional) ──
+    WALMART_CLIENT_ID: z.string().min(1).optional(),
+    WALMART_CLIENT_SECRET: z.string().min(1).optional(),
+    WALMART_CONSUMER_CHANNEL_TYPE: z.string().min(1).optional(),
+    // AliExpress Open Platform (IOP) seller app. Access is approval-gated
+    // (developer review + app category + API permission groups); without
+    // these the connector reports an honest not-configured state.
+    ALIEXPRESS_APP_KEY: z.string().min(1).optional(),
+    ALIEXPRESS_APP_SECRET: z.string().min(1).optional(),
+    // Daraz / Lazada Open Platform (Phase 2): one app key/secret pair.
+    DARAZ_APP_KEY: z.string().min(1).optional(),
+    DARAZ_APP_SECRET: z.string().min(1).optional(),
+    // Mercado Libre (Phase 2): application id/secret from the developer
+    // centre; consent host is per site, notifications callback is
+    // /api/webhooks/mercadolibre (unsigned — re-fetch validates).
+    MERCADOLIBRE_CLIENT_ID: z.string().min(1).optional(),
+    MERCADOLIBRE_CLIENT_SECRET: z.string().min(1).optional(),
+    // BigCommerce single-click app (Phase 2): semi-permanent token, no refresh.
+    BIGCOMMERCE_CLIENT_ID: z.string().min(1).optional(),
+    BIGCOMMERCE_CLIENT_SECRET: z.string().min(1).optional(),
 
     // ── FX rates (currencyapi.net) ───────────────────────────────────────
     CURRENCY_API_KEY: z.string().min(1).optional(),
@@ -129,6 +156,12 @@ const RECOMMENDED_VARS: Array<{ key: string; description: string }> = [
   { key: "AMAZON_SP_API_APP_ID / AMAZON_SP_API_CLIENT_ID / AMAZON_SP_API_CLIENT_SECRET", description: "Amazon SP-API store OAuth (Login with Amazon)" },
   { key: "ETSY_CLIENT_ID / ETSY_CLIENT_SECRET", description: "Etsy store OAuth (PKCE; x-api-key keystring:shared_secret)" },
   { key: "EBAY_CLIENT_ID / EBAY_CLIENT_SECRET / EBAY_RUNAME / EBAY_VERIFICATION_TOKEN", description: "eBay store OAuth (RuName redirect) + account-deletion webhook verification" },
+  { key: "WALMART_CLIENT_ID / WALMART_CLIENT_SECRET / WALMART_CONSUMER_CHANNEL_TYPE", description: "Walmart Marketplace solution-provider OAuth (channel type optional, issued at onboarding)" },
+  { key: "TIKTOK_SHOP_APP_KEY / TIKTOK_SHOP_APP_SECRET", description: "TikTok Shop store OAuth (Partner Center app; optional TIKTOK_SHOP_SERVICE_ID for public-app authorize URL)" },
+  { key: "ALIEXPRESS_APP_KEY / ALIEXPRESS_APP_SECRET", description: "AliExpress Open Platform seller OAuth (approval-gated app + permission groups)" },
+  { key: "DARAZ_APP_KEY / DARAZ_APP_SECRET", description: "Daraz / Lazada Open Platform store OAuth (signed requests)" },
+  { key: "MERCADOLIBRE_CLIENT_ID / MERCADOLIBRE_CLIENT_SECRET", description: "Mercado Libre store OAuth (per-site consent hosts; orders_v2/payments notifications)" },
+  { key: "BIGCOMMERCE_CLIENT_ID / BIGCOMMERCE_CLIENT_SECRET", description: "BigCommerce single-click app OAuth (semi-permanent token, no refresh)" },
   { key: "CURRENCY_API_KEY", description: "Real-time FX rates from currencyapi.net (commercial use requires a paid plan; without it, falls back to open.er-api.com)" },
   { key: "META_APP_ID / META_APP_SECRET", description: "Meta Ads OAuth" },
   { key: "TIKTOK_APP_ID / TIKTOK_APP_SECRET", description: "TikTok Ads OAuth" },

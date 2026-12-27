@@ -17,7 +17,7 @@ import {
 import StoreModel from "@/models/Store";
 
 describe("store platform registry", () => {
-  it("registers all six platforms with labels/icons/auth types", () => {
+  it("registers all twelve platforms with labels/icons/auth types", () => {
     expect([...STORE_PLATFORM_IDS]).toEqual([
       "shopify",
       "csv_manual",
@@ -25,6 +25,12 @@ describe("store platform registry", () => {
       "etsy",
       "ebay",
       "woocommerce",
+      "walmart",
+      "tiktokshop",
+      "aliexpress",
+      "daraz",
+      "mercadolibre",
+      "bigcommerce",
     ]);
     for (const id of STORE_PLATFORM_IDS) {
       const def = getPlatform(id);
@@ -38,6 +44,12 @@ describe("store platform registry", () => {
     expect(platformLabel("etsy")).toBe("Etsy");
     expect(platformLabel("amazon")).toBe("Amazon");
     expect(platformLabel("csv_manual")).toBe("CSV / Manual");
+    expect(platformLabel("walmart")).toBe("Walmart Marketplace");
+    expect(platformLabel("tiktokshop")).toBe("TikTok Shop");
+    expect(platformLabel("aliexpress")).toBe("AliExpress");
+    expect(platformLabel("daraz")).toBe("Daraz / Lazada");
+    expect(platformLabel("mercadolibre")).toBe("Mercado Libre");
+    expect(platformLabel("bigcommerce")).toBe("BigCommerce");
     expect(platformLabel("unknown_thing")).toBe("unknown_thing");
     expect(platformIcon("unknown_thing")).toBe("🏪");
   });
@@ -88,9 +100,45 @@ describe("store platform registry", () => {
       "ETSY_CLIENT_ID",
       "ETSY_CLIENT_SECRET",
     ]);
+    expect(missingEnvVars("tiktokshop", {})).toEqual([
+      "TIKTOK_SHOP_APP_KEY",
+      "TIKTOK_SHOP_APP_SECRET",
+    ]);
+    expect(missingEnvVars("aliexpress", {})).toEqual([
+      "ALIEXPRESS_APP_KEY",
+      "ALIEXPRESS_APP_SECRET",
+    ]);
+    expect(
+      platformConfigured("aliexpress", {
+        ALIEXPRESS_APP_KEY: "key",
+        ALIEXPRESS_APP_SECRET: "secret",
+      })
+    ).toBe(true);
+    expect(missingEnvVars("mercadolibre", {})).toEqual([
+      "MERCADOLIBRE_CLIENT_ID",
+      "MERCADOLIBRE_CLIENT_SECRET",
+    ]);
     expect(missingEnvVars("shopify", {})).toEqual([
       "SHOPIFY_CLIENT_ID",
       "SHOPIFY_CLIENT_SECRET",
+    ]);
+    expect(missingEnvVars("walmart", {})).toEqual([
+      "WALMART_CLIENT_ID",
+      "WALMART_CLIENT_SECRET",
+    ]);
+    expect(
+      platformConfigured("walmart", {
+        WALMART_CLIENT_ID: "id",
+        WALMART_CLIENT_SECRET: "secret",
+      })
+    ).toBe(true);
+    expect(missingEnvVars("daraz", {})).toEqual([
+      "DARAZ_APP_KEY",
+      "DARAZ_APP_SECRET",
+    ]);
+    expect(missingEnvVars("bigcommerce", {})).toEqual([
+      "BIGCOMMERCE_CLIENT_ID",
+      "BIGCOMMERCE_CLIENT_SECRET",
     ]);
   });
 
@@ -104,6 +152,13 @@ describe("store platform registry", () => {
     expect(getPlatform("amazon").callbackPath).toBe("/api/stores/amazon/callback");
     expect(getPlatform("etsy").callbackPath).toBe("/api/stores/etsy/callback");
     expect(getPlatform("ebay").callbackPath).toBe("/api/stores/ebay/callback");
+    expect(getPlatform("walmart").callbackPath).toBe("/api/stores/walmart/callback");
+    expect(getPlatform("tiktokshop").callbackPath).toBe("/api/stores/tiktokshop/callback");
+    expect(getPlatform("tiktokshop").connectPath).toBe("/api/stores/tiktokshop/auth");
+    expect(getPlatform("aliexpress").callbackPath).toBe("/api/stores/aliexpress/callback");
+    expect(getPlatform("daraz").callbackPath).toBe("/api/stores/daraz/callback");
+    expect(getPlatform("mercadolibre").callbackPath).toBe("/api/stores/mercadolibre/callback");
+    expect(getPlatform("bigcommerce").callbackPath).toBe("/api/stores/bigcommerce/callback");
     expect(getPlatform("woocommerce").callbackPath).toBeNull();
     expect(getPlatform("csv_manual").connectPath).toBeNull();
   });
