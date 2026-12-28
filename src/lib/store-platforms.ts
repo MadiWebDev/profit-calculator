@@ -364,3 +364,18 @@ export function platformConfigured(
 ): boolean {
   return missingEnvVars(platform, env).length === 0;
 }
+
+/**
+ * Configured status for every platform at once — booleans only, so the
+ * onboarding UI can badge unconfigured platforms "Upcoming" without the
+ * server ever sending env var values (or names) to the browser.
+ * WooCommerce (per-store keys) and CSV/manual are always true.
+ * Server-only (reads process.env unless an env map is passed).
+ */
+export function platformConfiguredMap(
+  env: Record<string, string | undefined> = process.env
+): Record<StorePlatform, boolean> {
+  return Object.fromEntries(
+    STORE_PLATFORM_IDS.map((id) => [id, platformConfigured(id, env)])
+  ) as Record<StorePlatform, boolean>;
+}

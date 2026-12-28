@@ -13,6 +13,7 @@ import {
   platformIcon,
   missingEnvVars,
   platformConfigured,
+  platformConfiguredMap,
 } from "@/lib/store-platforms";
 import StoreModel from "@/models/Store";
 
@@ -140,6 +141,33 @@ describe("store platform registry", () => {
       "BIGCOMMERCE_CLIENT_ID",
       "BIGCOMMERCE_CLIENT_SECRET",
     ]);
+  });
+
+  it("platformConfiguredMap: booleans for all platforms, woo/csv always true", () => {
+    const empty = platformConfiguredMap({});
+    expect(Object.keys(empty).sort()).toEqual([...STORE_PLATFORM_IDS].sort());
+    for (const id of STORE_PLATFORM_IDS) {
+      expect(typeof empty[id]).toBe("boolean");
+      expect(empty[id]).toBe(id === "woocommerce" || id === "csv_manual");
+    }
+
+    const partial = platformConfiguredMap({
+      SHOPIFY_CLIENT_ID: "id",
+      SHOPIFY_CLIENT_SECRET: "secret-value",
+      DARAZ_APP_KEY: "key",
+      // DARAZ_APP_SECRET missing; blank counts as missing too
+      ETSY_CLIENT_ID: "  ",
+      ETSY_CLIENT_SECRET: "secret-value",
+    });
+    expect(partial.shopify).toBe(true);
+    expect(partial.daraz).toBe(false);
+    expect(partial.etsy).toBe(false);
+    expect(partial.woocommerce).toBe(true);
+    expect(partial.csv_manual).toBe(true);
+    // No env values or names leak into the map shape.
+    const serialized = JSON.stringify(partial);
+    expect(serialized).not.toContain("secret-value");
+    expect(serialized).not.toContain("SHOPIFY_CLIENT_SECRET");
   });
 
   it("syncable flags: every API platform syncs, csv_manual does not", () => {

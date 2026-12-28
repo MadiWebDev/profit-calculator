@@ -186,6 +186,39 @@ function OnboardingInner() {
   const [connectedShop, setConnectedShop] = useState<string>("");
   const [connectedPlatform, setConnectedPlatform] = useState<string>("");
 
+  // All-platforms configured status for the choose-step cards: a card is
+  // only clickable when its app keys are deployed in the environment;
+  // unconfigured platforms stay visible with an "Upcoming" badge and a
+  // blocked cursor. null = still loading (cards neutral, non-interactive,
+  // no badge — no wrong-state flash, no layout shift). On fetch failure
+  // we fall back to the previous behaviour (cards selectable; the
+  // per-platform select-step probes still guard) — never hide cards.
+  const [platformStatus, setPlatformStatus] = useState<Record<string, boolean> | null>(null);
+  const [platformStatusFailed, setPlatformStatusFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/stores/platforms")
+      .then((res) => {
+        if (!res.ok) throw new Error(`status ${res.status}`);
+        return res.json();
+      })
+      .then((json) => {
+        if (cancelled) return;
+        const platforms = json?.platforms;
+        if (
+          platforms && typeof platforms === "object" &&
+          Object.values(platforms).every((v) => typeof v === "boolean")
+        ) {
+          setPlatformStatus(platforms as Record<string, boolean>);
+        } else {
+          setPlatformStatusFailed(true);
+        }
+      })
+      .catch(() => { if (!cancelled) setPlatformStatusFailed(true); });
+    return () => { cancelled = true; };
+  }, []);
+
   // Etsy configuration probe (honest not-configured state)
   const [etsyConfig, setEtsyConfig] = useState<{ configured: boolean; missingEnvVars: string[] } | null>(null);
   const [ebayMarketplace, setEbayMarketplace] = useState<string>("EBAY_US");
@@ -668,25 +701,53 @@ function OnboardingInner() {
           {/* ── Choose platform ── */}
           {step === "choose" && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {PLATFORMS.map(({ id, label, icon: Icon, desc }) => (
-                  <button
-                    key={id}
-                    onClick={() => { setPlatform(id); setStep(id as Step); setError(null); }}
-                    className={cn(
-                      "flex items-start gap-3 text-left p-4 rounded-xl border-2 transition-all",
-                      "border-[var(--color-border)] hover:border-[var(--color-primary)] hover:bg-[var(--color-accent)]"
-                    )}
-                  >
-                    <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--color-muted)] flex-shrink-0 mt-0.5">
-                      <Icon className="h-5 w-5 text-[var(--color-primary)]" />
-                    </span>
-                    <div>
-                      <p className="font-semibold text-[var(--color-foreground)]">{label}</p>
-                      <p className="text-xs text-[var(--color-muted-foreground)] mt-0.5 leading-relaxed">{desc}</p>
-                    </div>
-                  </button>
-                ))}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" aria-busy={platformStatus === null && !platformStatusFailed}>
+                {PLATFORMS.map(({ id, label, icon: Icon, desc }) => {
+                  // Registry key for this card (CSV card = csv_manual).
+                  const statusKey = id === "csv" ? "csv_manual" : id;
+                  const statusLoading = platformStatus === null && !platformStatusFailed;
+                  // Only clickable when its keys are deployed in the
+                  // environment. WooCommerce/CSV report true always.
+                  // Unknown id in the map counts as upcoming, never open.
+                  const upcoming = platformStatus !== null && platformStatus[statusKey] !== true;
+                  const blocked = statusLoading || upcoming;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-disabled={blocked || undefined}
+                      aria-label={upcoming ? `${label} — upcoming, not available yet` : undefined}
+                      title={upcoming ? `${label} is coming soon` : undefined}
+                      onClick={() => {
+                        if (blocked) return;
+                        setPlatform(id); setStep(id as Step); setError(null);
+                      }}
+                      className={cn(
+                        "flex items-start gap-3 text-left p-4 rounded-xl border-2 transition-all",
+                        upcoming
+                          ? "border-[var(--color-border)] cursor-not-allowed opacity-60"
+                          : statusLoading
+                            ? "border-[var(--color-border)] cursor-progress"
+                            : "border-[var(--color-border)] hover:border-[var(--color-primary)] hover:bg-[var(--color-accent)]"
+                      )}
+                    >
+                      <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--color-muted)] flex-shrink-0 mt-0.5">
+                        <Icon className={cn("h-5 w-5", upcoming ? "text-[var(--color-muted-foreground)]" : "text-[var(--color-primary)]")} />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[var(--color-foreground)] flex flex-wrap items-center gap-x-2 gap-y-1">
+                          {label}
+                          {upcoming && (
+                            <span className="inline-flex items-center rounded-full bg-amber-100 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                              Upcoming
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-[var(--color-muted-foreground)] mt-0.5 leading-relaxed">{desc}</p>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="text-center pt-1">
