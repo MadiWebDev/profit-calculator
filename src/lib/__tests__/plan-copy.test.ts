@@ -42,10 +42,11 @@ describe("planFeatureStrings", () => {
     expect(joined).not.toMatch(/AI Profit Insights|PDF|Slack|API access/i);
   });
 
-  it("growth: weekly AI, PDF, Slack, owner + 1 — but no API", () => {
+  it("growth: 5 stores, weekly AI, PDF, Slack, owner + 1 — but no API", () => {
+    expect(PLAN_LIMITS.growth.stores).toBe(5); // owner decision 2026-12-30
     const features = planFeatureStrings("growth");
     expect(features).toContain("1,000 orders per month");
-    expect(features).toContain("2 connected stores");
+    expect(features).toContain("5 connected stores");
     expect(features).toContain("3 ad platforms");
     expect(features).toContain("1 extra team member");
     expect(features).toContain("Weekly AI Profit Insights");

@@ -357,7 +357,9 @@ describe("suggestUpgrade — need-based", () => {
   it("numeric: smallest plan covering the need, skipping tiers", () => {
     expect(suggestUpgrade("stores", 1)).toBe("free");
     expect(suggestUpgrade("stores", 2)).toBe("starter"); // starter covers 2
-    expect(suggestUpgrade("stores", 3)).toBe("pro"); // starter and growth both cap at 2
+    expect(suggestUpgrade("stores", 3)).toBe("growth"); // growth covers 5
+    expect(suggestUpgrade("stores", 5)).toBe("growth");
+    expect(suggestUpgrade("stores", 6)).toBe("pro");
     expect(suggestUpgrade("ordersPerMonth", 50)).toBe("free");
     expect(suggestUpgrade("ordersPerMonth", 51)).toBe("starter");
     expect(suggestUpgrade("ordersPerMonth", 500)).toBe("growth");
@@ -379,8 +381,11 @@ describe("suggestUpgrade — need-based", () => {
   it("assertCan passes used+count as the need (bulk skips tiers)", async () => {
     const team = await makeTeam(); // free: 1 store, 50 orders
     await seedUsage(team._id, "stores.connect", 1);
-    // 1 used + 2 more = need 3 stores → only Pro (Growth caps at 2)
+    // 1 used + 2 more = need 3 stores → Growth (covers 5)
     await expect(assertCan(team._id.toString(), "stores.connect", { count: 2 }))
+      .rejects.toMatchObject({ details: { upgradeTo: "growth" } });
+    // 1 used + 5 more = need 6 stores → only Pro
+    await expect(assertCan(team._id.toString(), "stores.connect", { count: 5 }))
       .rejects.toMatchObject({ details: { upgradeTo: "pro" } });
     // Bulk order import of 500 on Free → Growth (Starter caps at 100)
     await expect(assertCan(team._id.toString(), "orders.import", { count: 500 }))
@@ -507,7 +512,7 @@ describe("monthWindow", () => {
 describe("entitlementResponse + trial context", () => {
   it("402 body carries billing upgradeUrl and planSource", async () => {
     const team = await makeTeam({ trialEndsAt: new Date(Date.now() + 3 * 86400000) });
-    await seedUsage(team._id, "stores.connect", 2); // trial = growth limits (2)
+    await seedUsage(team._id, "stores.connect", 5); // trial = growth limits (5)
     try {
       await assertCan(team._id.toString(), "stores.connect");
       expect.unreachable();
@@ -515,7 +520,7 @@ describe("entitlementResponse + trial context", () => {
       const err = e as EntitlementError;
       expect(err.details.plan).toBe("growth");
       expect(err.details.planSource).toBe("trial");
-      expect(err.details.upgradeTo).toBe("pro"); // need 3 stores
+      expect(err.details.upgradeTo).toBe("pro"); // need 6 stores
       const r = entitlementResponse(err);
       expect(r.status).toBe(402);
       expect(r.body.upgradeUrl).toBe("/dashboard/settings?tab=billing");

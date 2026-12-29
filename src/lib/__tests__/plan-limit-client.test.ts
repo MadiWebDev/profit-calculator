@@ -141,8 +141,11 @@ describe("buildUsageMeters", () => {
   it("warns at 80% and one unit from small caps, not at 0-of-1", () => {
     expect(meter("free", { ordersThisMonth: 39 }, "orders").warn).toBe(false);
     expect(meter("free", { ordersThisMonth: 40 }, "orders").warn).toBe(true);
-    // 1 of 2 stores = 50% but one connect from blocked.
-    expect(meter("growth", { stores: 1 }, "stores").warn).toBe(true);
+    // 1 of 2 stores (Starter) = 50% but one connect from blocked.
+    expect(meter("starter", { stores: 1 }, "stores").warn).toBe(true);
+    // 4 of 5 stores (Growth) = 80% warning.
+    expect(meter("growth", { stores: 4 }, "stores").warn).toBe(true);
+    expect(meter("growth", { stores: 1 }, "stores").warn).toBe(false);
     expect(meter("growth", { adPlatforms: 2 }, "adPlatforms").warn).toBe(true);
     // Nothing connected yet on a 1-store plan: no warning.
     expect(meter("free", { stores: 0 }, "stores").warn).toBe(false);
@@ -194,7 +197,7 @@ describe("visibleUsageMeters", () => {
 
   it("shows warning/exhausted non-orders meters only", () => {
     expect(visibleKeys("growth", { stores: 0, teamMembers: 1 })).toContain("teamMembers");
-    expect(visibleKeys("growth", { stores: 1 })).toContain("stores");
+    expect(visibleKeys("growth", { stores: 4 })).toContain("stores");
     expect(visibleKeys("pro", { teamMembers: 3 })).toEqual([]);
   });
 

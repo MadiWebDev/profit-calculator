@@ -154,7 +154,7 @@ describe("shopify sync plan cap (in-module resolution)", () => {
     // Watermark held: advancing would drop the waiting order forever.
     expect(after?.lastSyncAt?.getTime()).toBe(lastSyncAt.getTime());
 
-    // Upgrade to Growth (1000/mo, 2 stores): waiting order imports,
+    // Upgrade to Growth (1000/mo, 5 stores): waiting order imports,
     // status clears to idle, watermark advances.
     await SubscriptionModel.create({
       teamId: team._id, gateway: "paddle", externalId: "sub_test",

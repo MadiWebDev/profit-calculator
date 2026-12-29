@@ -81,7 +81,7 @@ export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
   },
   growth: {
     ordersPerMonth: 1000,
-    stores: 2,
+    stores: 5,
     adPlatforms: 3,
     aiInsights: true,
     aiInsightsFrequency: "weekly",
