@@ -5,6 +5,12 @@ import {
   getEffectivePlan,
   assertCan,
   getUsage,
+  suggestUpgrade,
+  monthWindow,
+  entitlementResponse,
+  getStoreSyncAllowance,
+  getAdSyncAllowance,
+  isStorePausedByPlan,
   EntitlementError,
   type EntitlementAction,
 } from "@/lib/entitlements";
@@ -306,8 +312,287 @@ describe("getUsage", () => {
 
     const usage = await getUsage(team._id.toString());
     expect(usage.ordersThisMonth).toBe(3);
-    expect(usage.stores).toBe(2); // seedOrders' store + S1 (S2 is inactive)
+    // csv_manual stores are exempt: only S1 counts (seedOrders' store
+    // and S2 are csv_manual; S2 is also inactive).
+    expect(usage.stores).toBe(1);
     expect(usage.teamMembers).toBe(1);
+  });
+});
+
+describe("boolean gates — plan × action matrix", () => {
+  const plans: PlanId[] = ["free", "starter", "growth", "pro"];
+  const gates: Array<{ action: EntitlementAction; key: "aiInsights" | "apiAccess" | "pdfReports" | "csvImport" | "slackAlerts"; firstPlan: PlanId }> = [
+    { action: "ai.insights", key: "aiInsights", firstPlan: "growth" },
+    { action: "api.access", key: "apiAccess", firstPlan: "pro" },
+    { action: "pdf.reports", key: "pdfReports", firstPlan: "growth" },
+    { action: "csv.import", key: "csvImport", firstPlan: "free" },
+    { action: "alerts.slack", key: "slackAlerts", firstPlan: "growth" },
+  ];
+
+  for (const { action, key, firstPlan } of gates) {
+    for (const plan of plans) {
+      const allowed = PLAN_LIMITS[plan][key];
+      it(`${action} @ ${plan}: ${allowed ? "allowed" : `blocked, upgradeTo=${firstPlan}`}`, async () => {
+        const team = await makeTeam();
+        await withPlan(team._id, plan);
+        if (allowed) {
+          await assertCan(team._id.toString(), action);
+        } else {
+          try {
+            await assertCan(team._id.toString(), action);
+            expect.unreachable("should have thrown EntitlementError");
+          } catch (e) {
+            const err = e as EntitlementError;
+            expect(err.details.upgradeTo).toBe(firstPlan);
+            expect(err.details.plan).toBe(plan);
+            expect(err.details.planSource).toBe(plan === "free" ? "free" : "subscription");
+          }
+        }
+      });
+    }
+  }
+});
+
+describe("suggestUpgrade — need-based", () => {
+  it("numeric: smallest plan covering the need, skipping tiers", () => {
+    expect(suggestUpgrade("stores", 1)).toBe("free");
+    expect(suggestUpgrade("stores", 2)).toBe("growth"); // starter also 1
+    expect(suggestUpgrade("stores", 3)).toBe("pro"); // growth caps at 2
+    expect(suggestUpgrade("ordersPerMonth", 50)).toBe("free");
+    expect(suggestUpgrade("ordersPerMonth", 51)).toBe("starter");
+    expect(suggestUpgrade("ordersPerMonth", 500)).toBe("growth");
+    expect(suggestUpgrade("ordersPerMonth", 1001)).toBe("pro");
+    expect(suggestUpgrade("adPlatforms", 1)).toBe("starter"); // free = 0
+    expect(suggestUpgrade("teamMembers", 2)).toBe("growth");
+    expect(suggestUpgrade("teamMembers", 6)).toBe("pro");
+    expect(suggestUpgrade("teamMembers", 7)).toBeNull(); // no plan covers it
+  });
+
+  it("boolean: first plan where the feature is on", () => {
+    expect(suggestUpgrade("aiInsights", 1)).toBe("growth");
+    expect(suggestUpgrade("apiAccess", 1)).toBe("pro");
+    expect(suggestUpgrade("pdfReports", 1)).toBe("growth");
+    expect(suggestUpgrade("slackAlerts", 1)).toBe("growth");
+    expect(suggestUpgrade("csvImport", 1)).toBe("free");
+  });
+
+  it("assertCan passes used+count as the need (bulk skips tiers)", async () => {
+    const team = await makeTeam(); // free: 1 store, 50 orders
+    await seedUsage(team._id, "stores.connect", 1);
+    // 1 used + 2 more = need 3 stores → only Pro (Growth caps at 2)
+    await expect(assertCan(team._id.toString(), "stores.connect", { count: 2 }))
+      .rejects.toMatchObject({ details: { upgradeTo: "pro" } });
+    // Bulk order import of 500 on Free → Growth (Starter caps at 100)
+    await expect(assertCan(team._id.toString(), "orders.import", { count: 500 }))
+      .rejects.toMatchObject({ details: { upgradeTo: "growth" } });
+    await expect(assertCan(team._id.toString(), "orders.import", { count: 5000 }))
+      .rejects.toMatchObject({ details: { upgradeTo: "pro" } });
+  });
+
+  it("need beyond every plan → upgradeTo null", async () => {
+    const team = await makeTeam();
+    await withPlan(team._id, "growth"); // 2 members, owner already 1
+    await expect(assertCan(team._id.toString(), "team.invite", { count: 6 }))
+      .rejects.toMatchObject({ details: { upgradeTo: null } });
+  });
+});
+
+describe("getUsage — Wave A units", () => {
+  it("orders: only non-cancelled orders in the current UTC month", async () => {
+    const team = await makeTeam();
+    const store = await StoreModel.create({ teamId: team._id, name: "S", platform: "csv_manual", isActive: true });
+    const { start, end } = monthWindow();
+    const mk = (externalId: string, orderDate: Date, status: string) => ({
+      teamId: team._id, storeId: store._id, externalId, orderDate,
+      currency: "USD", grossRevenue: 10, status,
+    });
+    await OrderModel.insertMany([
+      mk("in-1", start, "fulfilled"),                       // first instant of month
+      mk("in-2", new Date(end.getTime() - 1), "pending"),   // last instant of month
+      mk("cancelled", new Date(), "cancelled"),             // excluded: cancelled
+      mk("prev-month", new Date(start.getTime() - 1), "fulfilled"), // excluded
+      mk("next-month", end, "fulfilled"),                   // excluded: [start, end)
+      mk("refunded", new Date(), "refunded"),               // counts (not cancelled)
+    ]);
+    expect((await getUsage(team._id.toString())).ordersThisMonth).toBe(3);
+  });
+
+  it("stores: csv_manual exempt from usage and from blocking connect", async () => {
+    const team = await makeTeam(); // free: 1 store
+    for (let i = 0; i < 3; i++) {
+      await StoreModel.create({ teamId: team._id, name: `CSV${i}`, platform: "csv_manual", isActive: true });
+    }
+    expect((await getUsage(team._id.toString())).stores).toBe(0);
+    await assertCan(team._id.toString(), "stores.connect"); // first real store fits
+    await StoreModel.create({ teamId: team._id, name: "Shop", platform: "shopify", isActive: true });
+    expect((await getUsage(team._id.toString())).stores).toBe(1);
+    await expect(assertCan(team._id.toString(), "stores.connect")).rejects.toThrow(EntitlementError);
+  });
+
+  it("adPlatforms: distinct platforms among active accounts", async () => {
+    const team = await makeTeam();
+    await withPlan(team._id, "growth"); // 3 ad platforms
+    const { default: AdAccountModel } = await import("@/models/AdAccount");
+    const store = await StoreModel.create({ teamId: team._id, name: "S", platform: "shopify", isActive: true });
+    for (const [platform, accountId, isActive] of [
+      ["meta", "act_1", true],
+      ["meta", "act_2", true],   // second Meta account — same platform
+      ["google", "act_3", true],
+      ["tiktok", "act_4", false], // inactive — not counted
+    ] as const) {
+      await AdAccountModel.create({ teamId: team._id, storeId: store._id, platform, accountId, accessToken: "enc", isActive });
+    }
+    expect((await getUsage(team._id.toString())).adPlatforms).toBe(2);
+    await assertCan(team._id.toString(), "adplatforms.connect", { count: 1 }); // 2+1 fits
+    await expect(assertCan(team._id.toString(), "adplatforms.connect", { count: 2 }))
+      .rejects.toMatchObject({ details: { upgradeTo: "pro" } });
+  });
+
+  it("teamMembers: active + pending-unexpired invites reserve seats", async () => {
+    const team = await makeTeam();
+    await withPlan(team._id, "growth"); // owner + 1
+    const doc = await TeamModel.findById(team._id);
+    doc!.members.push(
+      { userId: new mongoose.Types.ObjectId(), role: "member", status: "pending", invitedAt: new Date(), inviteExpires: new Date(Date.now() + 86400000) } as never,
+      { userId: new mongoose.Types.ObjectId(), role: "member", status: "pending", invitedAt: new Date(), inviteExpires: new Date(Date.now() - 86400000) } as never, // expired — no seat
+    );
+    await doc!.save();
+    expect((await getUsage(team._id.toString())).teamMembers).toBe(2);
+    await expect(assertCan(team._id.toString(), "team.invite"))
+      .rejects.toMatchObject({ details: { upgradeTo: "pro" } });
+
+    // Expired-only pending invite frees the seat.
+    await clearDb();
+    const team2 = await makeTeam();
+    await withPlan(team2._id, "growth");
+    const doc2 = await TeamModel.findById(team2._id);
+    doc2!.members.push(
+      { userId: new mongoose.Types.ObjectId(), role: "member", status: "pending", invitedAt: new Date(), inviteExpires: new Date(Date.now() - 86400000) } as never,
+    );
+    await doc2!.save();
+    expect((await getUsage(team2._id.toString())).teamMembers).toBe(1);
+    await assertCan(team2._id.toString(), "team.invite");
+
+    // Pending invite with no expiry still counts.
+    const doc3 = await TeamModel.findById(team2._id);
+    doc3!.members.push(
+      { userId: new mongoose.Types.ObjectId(), role: "member", status: "pending", invitedAt: new Date() } as never,
+    );
+    await doc3!.save();
+    expect((await getUsage(team2._id.toString())).teamMembers).toBe(2);
+  });
+
+  it("invalid teamId: zero usage, free plan, no CastError", async () => {
+    expect(await getUsage("not-an-object-id")).toEqual({
+      ordersThisMonth: 0, stores: 0, adPlatforms: 0, teamMembers: 0, aiInsightsThisMonth: 0,
+    });
+    const eff = await getEffectivePlan("not-an-object-id");
+    expect(eff.plan).toBe("free");
+    expect(eff.source).toBe("free");
+  });
+});
+
+describe("monthWindow", () => {
+  it("UTC [start, end) window with YYYY-MM key, incl. year rollover", () => {
+    const jan = monthWindow(new Date("2026-01-15T23:59:59Z"));
+    expect(jan.start.toISOString()).toBe("2026-01-01T00:00:00.000Z");
+    expect(jan.end.toISOString()).toBe("2026-02-01T00:00:00.000Z");
+    expect(jan.key).toBe("2026-01");
+    const dec = monthWindow(new Date("2026-12-31T00:00:00Z"));
+    expect(dec.end.toISOString()).toBe("2027-01-01T00:00:00.000Z");
+    expect(dec.key).toBe("2026-12");
+  });
+});
+
+describe("entitlementResponse + trial context", () => {
+  it("402 body carries billing upgradeUrl and planSource", async () => {
+    const team = await makeTeam({ trialEndsAt: new Date(Date.now() + 3 * 86400000) });
+    await seedUsage(team._id, "stores.connect", 2); // trial = growth limits (2)
+    try {
+      await assertCan(team._id.toString(), "stores.connect");
+      expect.unreachable();
+    } catch (e) {
+      const err = e as EntitlementError;
+      expect(err.details.plan).toBe("growth");
+      expect(err.details.planSource).toBe("trial");
+      expect(err.details.upgradeTo).toBe("pro"); // need 3 stores
+      const r = entitlementResponse(err);
+      expect(r.status).toBe(402);
+      expect(r.body.upgradeUrl).toBe("/dashboard/settings?tab=billing");
+      expect(r.body.planSource).toBe("trial");
+    }
+  });
+});
+
+describe("downgrade allowance", () => {
+  async function makeStore(teamId: mongoose.Types.ObjectId, name: string, platform: string, createdAt: Date, isActive = true) {
+    const store = await StoreModel.create({ teamId, name, platform, isActive });
+    await StoreModel.findByIdAndUpdate(store._id, { $set: { createdAt } }, { timestamps: false });
+    return store;
+  }
+
+  it("stores: first N oldest keep syncing, excess paused, csv_manual always allowed", async () => {
+    const team = await makeTeam(); // free: 1 store
+    const t = Date.now();
+    const s1 = await makeStore(team._id, "oldest", "shopify", new Date(t - 3000));
+    const s2 = await makeStore(team._id, "middle", "woocommerce", new Date(t - 2000));
+    const s3 = await makeStore(team._id, "newest", "shopify", new Date(t - 1000));
+    const csv = await makeStore(team._id, "manual", "csv_manual", new Date(t - 4000));
+    const inactive = await makeStore(team._id, "off", "shopify", new Date(t - 5000), false);
+
+    const allowance = await getStoreSyncAllowance(team._id.toString());
+    expect(allowance.limit).toBe(1);
+    expect(allowance.allowedStoreIds).toEqual(new Set([s1._id.toString(), csv._id.toString()]));
+    expect(allowance.pausedStoreIds).toEqual(new Set([s2._id.toString(), s3._id.toString()]));
+    expect(allowance.allowedStoreIds.has(inactive._id.toString())).toBe(false);
+    expect(allowance.pausedStoreIds.has(inactive._id.toString())).toBe(false);
+
+    expect(await isStorePausedByPlan(team._id.toString(), s2._id.toString())).toBe(true);
+    expect(await isStorePausedByPlan(team._id.toString(), s1._id.toString())).toBe(false);
+    expect(await isStorePausedByPlan(team._id.toString(), csv._id.toString())).toBe(false);
+  });
+
+  it("stores: unlimited plan pauses nothing", async () => {
+    const team = await makeTeam();
+    await withPlan(team._id, "pro");
+    const t = Date.now();
+    for (let i = 0; i < 4; i++) {
+      await makeStore(team._id, `S${i}`, "shopify", new Date(t - i * 1000));
+    }
+    const allowance = await getStoreSyncAllowance(team._id.toString());
+    expect(allowance.limit).toBe(-1);
+    expect(allowance.allowedStoreIds.size).toBe(4);
+    expect(allowance.pausedStoreIds.size).toBe(0);
+  });
+
+  it("ad platforms: first N distinct platforms by earliest account keep syncing", async () => {
+    const team = await makeTeam();
+    await withPlan(team._id, "starter"); // 1 ad platform
+    const { default: AdAccountModel } = await import("@/models/AdAccount");
+    const store = await StoreModel.create({ teamId: team._id, name: "S", platform: "shopify", isActive: true });
+    const t = Date.now();
+    const mk = async (platform: string, accountId: string, createdAt: Date) => {
+      const acc = await AdAccountModel.create({ teamId: team._id, storeId: store._id, platform, accountId, accessToken: "enc", isActive: true });
+      await AdAccountModel.findByIdAndUpdate(acc._id, { $set: { createdAt } }, { timestamps: false });
+    };
+    await mk("google", "g1", new Date(t - 2000)); // earliest platform
+    await mk("meta", "m1", new Date(t - 1000));
+    await mk("meta", "m2", new Date(t - 500));    // same platform, later
+
+    const allowance = await getAdSyncAllowance(team._id.toString());
+    expect(allowance.limit).toBe(1);
+    expect(allowance.allowedPlatforms).toEqual(new Set(["google"]));
+    expect(allowance.pausedPlatforms).toEqual(new Set(["meta"]));
+  });
+
+  it("ad platforms: free plan pauses every platform (limit 0)", async () => {
+    const team = await makeTeam(); // free: 0 ad platforms
+    const { default: AdAccountModel } = await import("@/models/AdAccount");
+    const store = await StoreModel.create({ teamId: team._id, name: "S", platform: "shopify", isActive: true });
+    await AdAccountModel.create({ teamId: team._id, storeId: store._id, platform: "meta", accountId: "m1", accessToken: "enc", isActive: true });
+    const allowance = await getAdSyncAllowance(team._id.toString());
+    expect(allowance.allowedPlatforms.size).toBe(0);
+    expect(allowance.pausedPlatforms).toEqual(new Set(["meta"]));
   });
 });
 
@@ -321,8 +606,10 @@ async function seedUsage(teamId: mongoose.Types.ObjectId, action: EntitlementAct
   } else if (action === "adplatforms.connect") {
     const { default: AdAccountModel } = await import("@/models/AdAccount");
     const store = await StoreModel.create({ teamId, name: "AdStore", platform: "shopify", isActive: true });
+    // Ad limit unit = distinct platforms, so seed distinct platforms.
+    const platforms = ["meta", "google", "tiktok", "pinterest", "snapchat"];
     for (let i = 0; i < n; i++) {
-      await AdAccountModel.create({ teamId, storeId: store._id, platform: "meta", accountId: `act_${i}`, accessToken: "enc", isActive: true });
+      await AdAccountModel.create({ teamId, storeId: store._id, platform: platforms[i % platforms.length], accountId: `act_${i}`, accessToken: "enc", isActive: true });
     }
   } else if (action === "team.invite") {
     const team = await TeamModel.findById(teamId);

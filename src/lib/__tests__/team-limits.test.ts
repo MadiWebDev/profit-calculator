@@ -27,9 +27,9 @@ describe("team member limits", () => {
 
   it("advertises the extra-member numbers in the tier features", () => {
     const tiers = getTiers();
-    expect(tiers.find((t) => t.id === "starter")?.features).toContain("No team members");
-    expect(tiers.find((t) => t.id === "growth")?.features).toContain("1 team member");
-    expect(tiers.find((t) => t.id === "pro")?.features).toContain("5 team members");
+    expect(tiers.find((t) => t.id === "starter")?.features).toContain("No extra team members");
+    expect(tiers.find((t) => t.id === "growth")?.features).toContain("1 extra team member");
+    expect(tiers.find((t) => t.id === "pro")?.features).toContain("5 extra team members");
     // No tier may still advertise the old limits.
     for (const tier of tiers) {
       expect(tier.features).not.toContain("2 team members");
