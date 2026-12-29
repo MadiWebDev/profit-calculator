@@ -35,7 +35,6 @@ import {
   Zap,
   Shield,
   X,
-  HelpCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -59,6 +58,15 @@ import {
 } from "@/lib/paddle-init";
 import { usePaddleReady } from "@/hooks/usePaddleReady";
 import { logger } from "@/lib/logger";
+import {
+  comparisonRows,
+  discountLabel,
+  planSummarySentence,
+  trialSentence,
+} from "@/lib/plan-copy";
+import { INTERVAL_META } from "@/lib/plans";
+import type { BillingInterval } from "@/lib/billing";
+import { STORE_PLATFORM_IDS } from "@/lib/store-platforms";
 
 // ── Env validation ────────────────────────────────────────────────────────────
 // Fail loudly at module parse time — never silently fall back to a wrong env.
@@ -91,62 +99,44 @@ if (PADDLE_ENV !== "production" && PADDLE_ENV !== "sandbox") {
 // output agree exactly.
 
 // ── Feature comparison table ─────────────────────────────────────────────────
+// Generated from PLAN_LIMITS via comparisonRows() (src/lib/plan-copy.ts) —
+// the single source for every number and feature claim on this page. The
+// old hand-written table listed team members and the public API twice with
+// different values and promised integrations that do not exist.
 
-interface PlanFeature {
-  label:   string;
-  starter: string | boolean;
-  growth:  string | boolean;
-  pro:     string | boolean;
-  tooltip?: string;
-}
+const COMPARISON_ROWS = comparisonRows();
 
-const PLAN_FEATURES: PlanFeature[] = [
-  { label: "Orders per month",            starter: "100",           growth: "1,000",        pro: "Unlimited" },
-  { label: "Stores",                       starter: "1",             growth: "2",             pro: "Unlimited" },
-  { label: "Ad platforms",                 starter: "1",             growth: "3",             pro: "All" },
-  { label: "CSV import",                   starter: true,            growth: true,            pro: true },
-  { label: "Shopify", starter: true,            growth: true,            pro: true },
-  { label: "Order-level profit",           starter: true,            growth: true,            pro: true },
-  { label: "Product margin view",          starter: true,            growth: true,            pro: true },
-  { label: "What-if simulator",            starter: true,            growth: true,            pro: true },
-  { label: "AI Profit Insights",           starter: false,           growth: "Weekly digest", pro: "Real-time" },
-  { label: "Ad creative-level ROI",        starter: false,           growth: true,            pro: true },
-  { label: "Profit goal tracking",         starter: true,            growth: true,            pro: true },
-  { label: "Email alerts",                 starter: true,            growth: true,            pro: true },
-  { label: "Slack alerts",                 starter: false,           growth: true,            pro: true },
-  { label: "Tax set-aside estimator",      starter: true,            growth: true,            pro: true },
-  { label: "CSV / PDF reports",            starter: "CSV only",      growth: true,            pro: true },
-  { label: "Team members",                 starter: "2",             growth: "5",             pro: "Unlimited" },
-  { label: "Public API",          starter: false,           growth: false,           pro: true },
-  { label: "Team members",                 starter: "0",             growth: "1",             pro: "5" },
-  { label: "Public API + Zapier",          starter: false,           growth: false,           pro: true },
-  { label: "Support",                      starter: "Email",         growth: "Email",         pro: "Priority chat" },
-];
+const STORE_PLATFORM_COUNT = STORE_PLATFORM_IDS.filter((id) => id !== "csv_manual").length;
+
+// PricingInterval (tiers/Paddle price ids) → BillingInterval (INTERVAL_META).
+const INTERVAL_BILLING: Record<PricingInterval, BillingInterval> = {
+  month: "monthly", quarter: "quarterly", semiannual: "semiannual", year: "annual",
+};
 
 const FAQs = [
   {
-    q: "When does the 7-day trial start?",
-    a: "The moment you create your account. No credit card is required to start.",
+    q: "When does the free trial start?",
+    a: `The moment you create your account. ${trialSentence()}`,
   },
   {
     q: "What billing periods are available?",
-    a: "Monthly, quarterly (save 10%), semiannual (save 15%), or annual (save 20%). Switch at any time from Settings.",
+    a: `Monthly, quarterly (${discountLabel("quarterly").toLowerCase()}), semiannual (${discountLabel("semiannual").toLowerCase()}), or annual (${discountLabel("annual").toLowerCase()}). Switch at any time from Settings.`,
   },
   {
     q: "What happens after the trial ends?",
-    a: "Your account is archived — nothing is deleted, but the dashboard is locked until you choose a paid plan. Upgrading restores full access instantly.",
+    a: "If you never subscribe, your account is archived when the trial ends — nothing is deleted, but the dashboard is locked behind an upgrade screen until you choose a paid plan. Upgrading restores full access with your data as it was. You are never charged: no card is taken during the trial.",
   },
   {
     q: "Can I change plans at any time?",
-    a: "Yes. Upgrade or downgrade at any time. Upgrades take effect immediately. Downgrades take effect at the next billing cycle.",
+    a: "Yes — change or cancel from Settings. The Paddle customer portal shows exactly when a change takes effect and any amount due or credited before you confirm, so there are no surprises.",
   },
   {
     q: "What payment methods do you accept?",
-    a: "All major credit and debit cards, plus PayPal where available. All payments are processed securely by Paddle.",
+    a: "Payments are processed securely by Paddle, our Merchant of Record. The checkout shows the payment methods available in your country before you pay.",
   },
   {
     q: "Is there a free forever plan?",
-    a: "The free calculators at /calculators are always free. The SaaS dashboard has a 7-day trial; after that you need a paid plan.",
+    a: `The free calculators at /calculators are always free. For the dashboard: a trial that ends without a subscription is archived (see above), but if you cancel a paid plan your account moves to the Free plan and keeps your data — ${planSummarySentence("free")} CSV import stays available.`,
   },
   {
     q: "What does 'Unlimited orders' mean on Pro?",
@@ -156,9 +146,9 @@ const FAQs = [
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
-function FeatureCell({ value }: { value: string | boolean }) {
-  if (value === true)  return <Check className="h-4 w-4 sm:h-5 sm:w-5 text-green-500 mx-auto" aria-label="Included" />;
-  if (value === false) return <X     className="h-4 w-4 sm:h-5 sm:w-5 text-[var(--color-border)] mx-auto" aria-label="Not included" />;
+function FeatureCell({ value }: { value: string }) {
+  if (value === "Included")     return <Check className="h-4 w-4 sm:h-5 sm:w-5 text-green-500 mx-auto" aria-label="Included" />;
+  if (value === "Not included") return <X     className="h-4 w-4 sm:h-5 sm:w-5 text-[var(--color-border)] mx-auto" aria-label="Not included" />;
   return <span className="text-xs sm:text-sm text-center block text-[var(--color-foreground)]">{value}</span>;
 }
 
@@ -391,23 +381,16 @@ export function PricingClient({ tiers, countryCode, userEmail, teamId, paddleCus
     return interval === "month" ? entry.total : entry.perMonth;
   }
 
-  /** Sub-label below the price ("billed monthly" / "X billed quarterly, save 10%" / etc.). */
+  /** Sub-label below the price, from INTERVAL_META + discountLabel(). */
   function getBillingLabel(tier: SerializedTier): string {
-    if (interval === "month") return "billed monthly";
+    const billing = INTERVAL_BILLING[interval];
+    const { billedLabel } = INTERVAL_META[billing];
+    if (interval === "month") return billedLabel;
 
-    const labelMap: Record<PricingInterval, { cadence: string; saving: string }> = {
-      month:      { cadence: "monthly",          saving: ""          },
-      quarter:    { cadence: "every 3 months",   saving: "save 10%"  },
-      semiannual: { cadence: "every 6 months",   saving: "save 15%"  },
-      year:       { cadence: "annually",         saving: "save 20%"  },
-    };
-
-    const key   = `${tier.id}_${interval}`;
-    const entry = prices[key];
-    const { cadence, saving } = labelMap[interval];
-
-    if (!entry) return `billed ${cadence}`;
-    return `${entry.total} billed ${cadence} · ${saving}`;
+    const entry = prices[`${tier.id}_${interval}`];
+    const saving = discountLabel(billing).toLowerCase();
+    if (!entry) return `${billedLabel} · ${saving}`;
+    return `${entry.total} ${billedLabel} · ${saving}`;
   }
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -418,7 +401,7 @@ export function PricingClient({ tiers, countryCode, userEmail, teamId, paddleCus
       <section className="py-12 sm:py-16 md:py-20 text-center bg-gradient-to-b from-[var(--color-accent)] to-[var(--color-background)]">
         <div className="mx-auto max-w-3xl px-4 sm:px-6">
           <Badge variant="success" className="mb-4 text-xs font-semibold">
-            7-day free trial · No credit card
+            {trialSentence()}
           </Badge>
           <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-[var(--color-foreground)] mb-4 leading-tight">
             Profit tracking that doesn&apos;t cost a fortune
@@ -428,12 +411,14 @@ export function PricingClient({ tiers, countryCode, userEmail, teamId, paddleCus
             <strong className="text-[var(--color-foreground)]">
               SaaS profit-tracking platform
             </strong>{" "}
-            for ecommerce sellers. Connect your Shopify
-            store and get real-time, order-level profit visibility — including
-            COGS, ad spend, platform fees, and AI-powered insights.
+            for ecommerce sellers. Connect your store — {STORE_PLATFORM_COUNT} store
+            platforms plus CSV import (a platform shows as Upcoming until its
+            connection keys are deployed) — and get order-level profit
+            visibility including COGS, ad spend, platform fees, and
+            AI-powered insights.
           </p>
           <p className="text-sm text-[var(--color-muted-foreground)] mb-8">
-            All plans start with a 7-day free trial. No credit card required.
+            {trialSentence()} Every paid plan can be cancelled anytime.
           </p>
 
           {/* ── Billing interval toggle ────────────────────────────────────── */}
@@ -444,12 +429,13 @@ export function PricingClient({ tiers, countryCode, userEmail, teamId, paddleCus
           >
             {(
               [
-                { iv: "month",      label: "Monthly",    saving: null      },
-                { iv: "quarter",    label: "Quarterly",  saving: "−10%"    },
-                { iv: "semiannual", label: "Semiannual", saving: "−15%"    },
-                { iv: "year",       label: "Annual",     saving: "−20%"    },
-              ] as { iv: PricingInterval; label: string; saving: string | null }[]
-            ).map(({ iv, label, saving }) => {
+                { iv: "month",      label: "Monthly"    },
+                { iv: "quarter",    label: "Quarterly"  },
+                { iv: "semiannual", label: "Semiannual" },
+                { iv: "year",       label: "Annual"     },
+              ] as { iv: PricingInterval; label: string }[]
+            ).map(({ iv, label }) => {
+              const saving = iv === "month" ? null : discountLabel(INTERVAL_BILLING[iv]);
               const isActive = interval === iv;
               return (
                 <button
@@ -612,19 +598,14 @@ export function PricingClient({ tiers, countryCode, userEmail, teamId, paddleCus
                   </tr>
                 </thead>
                 <tbody className="bg-[var(--color-card)] divide-y divide-[var(--color-border)]">
-                  {PLAN_FEATURES.map((row) => (
+                  {COMPARISON_ROWS.map((row) => (
                     <tr key={row.label} className="hover:bg-[var(--color-muted)]/30">
-                      <td className="px-3 sm:px-5 py-2.5 sm:py-3 text-[var(--color-foreground)] flex items-center gap-1.5 sticky left-0 bg-[var(--color-card)]">
+                      <td className="px-3 sm:px-5 py-2.5 sm:py-3 text-[var(--color-foreground)] sticky left-0 bg-[var(--color-card)]">
                         {row.label}
-                        {row.tooltip && (
-                          <span title={row.tooltip}>
-                            <HelpCircle className="h-3.5 w-3.5 text-[var(--color-muted-foreground)] flex-shrink-0" />
-                          </span>
-                        )}
                       </td>
-                      <td className="px-2 sm:px-4 py-2.5 sm:py-3"><FeatureCell value={row.starter} /></td>
-                      <td className="px-2 sm:px-4 py-2.5 sm:py-3"><FeatureCell value={row.growth}  /></td>
-                      <td className="px-2 sm:px-4 py-2.5 sm:py-3"><FeatureCell value={row.pro}     /></td>
+                      <td className="px-2 sm:px-4 py-2.5 sm:py-3"><FeatureCell value={row.values.starter} /></td>
+                      <td className="px-2 sm:px-4 py-2.5 sm:py-3"><FeatureCell value={row.values.growth}  /></td>
+                      <td className="px-2 sm:px-4 py-2.5 sm:py-3"><FeatureCell value={row.values.pro}     /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -669,7 +650,7 @@ export function PricingClient({ tiers, countryCode, userEmail, teamId, paddleCus
             <Check className="h-4 w-4 text-green-500" aria-hidden="true" /> Cancel anytime
           </span>
           <span className="flex items-center gap-1.5">
-            <Check className="h-4 w-4 text-green-500" aria-hidden="true" /> 7-day free trial
+            <Check className="h-4 w-4 text-green-500" aria-hidden="true" /> {trialSentence()}
           </span>
           <span className="flex items-center gap-1.5">
             <Check className="h-4 w-4 text-green-500" aria-hidden="true" /> No setup fees
@@ -684,7 +665,7 @@ export function PricingClient({ tiers, countryCode, userEmail, teamId, paddleCus
             Start free — no card required
           </h2>
           <p className="text-green-100 mb-6 text-sm sm:text-base">
-            7-day free trial. Join sellers tracking real profit, not guessing it.
+            {trialSentence()} Join sellers tracking real profit, not guessing it.
           </p>
           <Button
             asChild
@@ -693,7 +674,7 @@ export function PricingClient({ tiers, countryCode, userEmail, teamId, paddleCus
             className="font-semibold px-8 gap-2 w-full sm:w-auto"
           >
             <Link href="/auth/register">
-              <Zap className="h-5 w-5" aria-hidden="true" /> Start 7-Day Free Trial
+              <Zap className="h-5 w-5" aria-hidden="true" /> Start Free Trial
             </Link>
           </Button>
         </div>
