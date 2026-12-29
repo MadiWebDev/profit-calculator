@@ -19,9 +19,10 @@
  *    re-scans instead of silently skipping unseen orders.
  *  - Idempotent upserts via upsertNormalizedOrder (partial-merge:
  *    undefined preserves; merchant costs 0-preserve).
- *  - Plan caps: { orderCap } stops importing NEW orders at the cap;
- *    updates to already-imported orders always apply. Blocked orders
- *    are counted in result.overLimit, never deleted.
+ *  - Plan caps: enforced in-module via plan-guard (effective plan
+ *    limit unless { orderCap } overrides); updates to already-imported
+ *    orders always apply. Blocked orders are counted in
+ *    result.overLimit, never deleted, and hold the watermark.
  *
  * Money contract (src/lib/profit-engine.ts): grossRevenue is
  * tax-exclusive, net of discounts, shipping charged included. Each
@@ -64,6 +65,13 @@ import {
 } from "@/lib/walmart";
 import { upsertNormalizedOrder, type NormalizedOrderInput } from "@/lib/sync/order-upsert";
 import type { OrderStatus, SyncOptions, SyncResult } from "@/lib/sync/types";
+import {
+  admitOrder,
+  pauseStoreIfPlanPaused,
+  pausedStoreResult,
+  planSyncOutcome,
+  resolveOrderCapTracker,
+} from "@/lib/sync/plan-guard";
 
 export type { SyncOptions, SyncResult } from "@/lib/sync/types";
 
@@ -455,6 +463,9 @@ export async function syncWalmartStore(
     isActive: true,
   });
   if (!store) throw new Error("Store not found");
+  if (await pauseStoreIfPlanPaused(storeId, teamId, "walmart")) {
+    return pausedStoreResult(storeId, !!(options.since ?? store.lastSyncAt));
+  }
   if (!store.externalShopId) {
     await StoreModel.findByIdAndUpdate(storeId, {
       syncStatus: "error",
@@ -471,7 +482,6 @@ export async function syncWalmartStore(
   const since = options.since ?? store.lastSyncAt ?? undefined;
   const incremental = !!since;
   const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
-  const orderCap = options.orderCap ?? -1;
   const windowStart = since
     ? new Date(since.getTime() - LOOKBACK_DAYS * 86_400_000)
     : new Date(watermark.getTime() - BACKFILL_DAYS * 86_400_000);
@@ -532,17 +542,7 @@ export async function syncWalmartStore(
       logger.warn("walmart cogs map from DB failed (continuing with 0 COGS)", {}, toLogError(e));
     }
 
-    // ── Plan cap baseline ──────────────────────────────────────────
-    let monthlyCount = 0;
-    if (orderCap > 0) {
-      const startOfMonth = new Date();
-      startOfMonth.setDate(1);
-      startOfMonth.setHours(0, 0, 0, 0);
-      monthlyCount = await OrderModel.countDocuments({
-        teamId: store.teamId,
-        orderDate: { $gte: startOfMonth },
-      });
-    }
+    const tracker = await resolveOrderCapTracker(teamId, options);
 
     // ── Orders (cursor pagination, page-bounded) ───────────────────
     const seenPurchaseOrderIds = new Set<string>();
@@ -568,7 +568,7 @@ export async function syncWalmartStore(
       // Which of these already exist? Cap blocks only NEW imports;
       // status/refund updates to imported orders always apply.
       let existingIds = new Set<string>();
-      if (orderCap > 0 && orders.length > 0) {
+      if (tracker.limit !== -1 && orders.length > 0) {
         const existing = await OrderModel.find({
           teamId: store.teamId,
           storeId: store._id,
@@ -581,23 +581,19 @@ export async function syncWalmartStore(
 
       for (const order of orders) {
         seenPurchaseOrderIds.add(order.purchaseOrderId);
-        const isNew = !existingIds.has(order.purchaseOrderId);
-        if (orderCap > 0 && isNew && monthlyCount >= orderCap) {
-          result.overLimit++;
-          continue;
-        }
         try {
-          const upserted = await upsertNormalizedOrder(
-            mapWalmartOrder(order, {
-              teamId,
-              storeId,
-              storeCurrency: store.currency ?? WALMART_MARKET_CURRENCY[market],
-              transactionFees: feesByPurchaseOrder.get(order.purchaseOrderId),
-              cogsBySku,
-            })
-          );
+          const mapped = mapWalmartOrder(order, {
+            teamId,
+            storeId,
+            storeCurrency: store.currency ?? WALMART_MARKET_CURRENCY[market],
+            transactionFees: feesByPurchaseOrder.get(order.purchaseOrderId),
+            cogsBySku,
+          });
+          if (!(await admitOrder(tracker, { ...mapped, existingIds }))) {
+            continue;
+          }
+          await upsertNormalizedOrder(mapped);
           result.synced++;
-          if (orderCap > 0 && upserted.created) monthlyCount++;
         } catch (e) {
           result.skipped++;
           logger.warn(
@@ -656,15 +652,17 @@ export async function syncWalmartStore(
       teamId: store.teamId,
       storeId: store._id,
     });
+    const outcome = planSyncOutcome(tracker, { truncated });
+    result.overLimit = outcome.overLimit;
     await StoreModel.findByIdAndUpdate(storeId, {
-      syncStatus: "idle",
-      // No watermark advance on truncation: unseen orders must be
-      // re-scanned next run instead of skipped forever.
-      ...(truncated ? {} : { lastSyncAt: watermark }),
+      syncStatus: outcome.syncStatus,
+      // No watermark advance on truncation or cap-skip: unseen/
+      // waiting orders must be re-scanned, not skipped forever.
+      ...(outcome.advanceWatermark ? { lastSyncAt: watermark } : {}),
       ordersCount: totalOrders,
       syncPages: result.pages,
       syncSyncedCount: result.synced,
-      syncError: null,
+      syncError: outcome.syncError,
     });
     if (truncated) {
       logger.warn("walmart sync truncated at maxPages; watermark not advanced", {

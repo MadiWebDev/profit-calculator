@@ -20,8 +20,9 @@
  *    re-scans instead of silently skipping unseen orders.
  *  - Idempotent upserts via upsertNormalizedOrder (partial-merge:
  *    undefined preserves; merchant costs 0-preserve).
- *  - Plan caps: { orderCap } stops importing at the cap; the rest
- *    are counted in result.overLimit, never deleted.
+ *  - Plan caps: enforced in-module via plan-guard (effective plan
+ *    limit unless { orderCap } overrides); over-cap new orders are
+ *    counted in result.overLimit, never deleted, and hold the watermark.
  *  - Order detail enrichment is best-effort with a circuit breaker:
  *    the first detail failure (e.g. the detail method's permission
  *    group is inactive) disables detail calls for the rest of the
@@ -71,6 +72,13 @@ import {
   type AliExpressOrder,
 } from "@/lib/aliexpress";
 import { upsertNormalizedOrder, type NormalizedOrderInput } from "@/lib/sync/order-upsert";
+import {
+  admitOrder,
+  pauseStoreIfPlanPaused,
+  pausedStoreResult,
+  planSyncOutcome,
+  resolveOrderCapTracker,
+} from "@/lib/sync/plan-guard";
 import { mapOrderStatus, type OrderStatus, type SyncOptions, type SyncResult } from "@/lib/sync/types";
 
 export type { SyncOptions, SyncResult } from "@/lib/sync/types";
@@ -444,6 +452,9 @@ export async function syncAliExpressStore(
     isActive: true,
   });
   if (!store) throw new Error("Store not found");
+  if (await pauseStoreIfPlanPaused(storeId, teamId, "aliexpress")) {
+    return pausedStoreResult(storeId, !!(options.since ?? store.lastSyncAt));
+  }
 
   // Watermark captured before any fetching: orders created after
   // this instant are picked up by the next incremental run.
@@ -451,7 +462,6 @@ export async function syncAliExpressStore(
   const since = options.since ?? store.lastSyncAt ?? undefined;
   const incremental = !!since;
   const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
-  const orderCap = options.orderCap ?? -1;
 
   // Creation-date filtering means status changes on older orders are
   // only seen by re-scanning a look-back window (see header).
@@ -507,17 +517,7 @@ export async function syncAliExpressStore(
       logger.warn("aliexpress cogs map from DB failed (continuing with 0 COGS)", {}, toLogError(e));
     }
 
-    // ── Plan cap baseline ──────────────────────────────────────────
-    let monthlyCount = 0;
-    if (orderCap > 0) {
-      const startOfMonth = new Date();
-      startOfMonth.setDate(1);
-      startOfMonth.setHours(0, 0, 0, 0);
-      monthlyCount = await OrderModel.countDocuments({
-        teamId: store.teamId,
-        orderDate: { $gte: startOfMonth },
-      });
-    }
+    const tracker = await resolveOrderCapTracker(teamId, options);
 
     // ── Orders, window by window ───────────────────────────────────
     let truncated = false;
@@ -552,10 +552,6 @@ export async function syncAliExpressStore(
           if (seenOrderIds.has(orderId)) continue; // window-boundary overlap
           seenOrderIds.add(orderId);
 
-          if (orderCap > 0 && monthlyCount >= orderCap) {
-            result.overLimit++;
-            continue;
-          }
           try {
             let order = listOrder;
             if (detailEnabled) {
@@ -575,17 +571,16 @@ export async function syncAliExpressStore(
                 );
               }
             }
-            await upsertNormalizedOrder(
-              mapAliExpressOrder(order, {
-                teamId,
-                storeId,
-                storeCurrency: store.currency ?? "USD",
-                cogsBySku,
-                cogsByProductId,
-              })
-            );
+            const mapped = mapAliExpressOrder(order, {
+              teamId,
+              storeId,
+              storeCurrency: store.currency ?? "USD",
+              cogsBySku,
+              cogsByProductId,
+            });
+            if (!(await admitOrder(tracker, mapped))) continue;
+            await upsertNormalizedOrder(mapped);
             result.synced++;
-            if (orderCap > 0) monthlyCount++;
           } catch (e) {
             result.skipped++;
             logger.warn("aliexpress order upsert failed", { orderId }, toLogError(e));
@@ -615,15 +610,17 @@ export async function syncAliExpressStore(
       teamId: store.teamId,
       storeId: store._id,
     });
+    const outcome = planSyncOutcome(tracker, { truncated });
+    result.overLimit = outcome.overLimit;
     await StoreModel.findByIdAndUpdate(storeId, {
-      syncStatus: "idle",
-      // No watermark advance on truncation: unseen orders must be
-      // re-scanned next run instead of skipped forever.
-      ...(truncated ? {} : { lastSyncAt: watermark }),
+      syncStatus: outcome.syncStatus,
+      // No watermark advance on truncation or cap-skip: unseen/
+      // waiting orders must be re-scanned, not skipped forever.
+      ...(outcome.advanceWatermark ? { lastSyncAt: watermark } : {}),
       ordersCount: totalOrders,
       syncPages: result.pages,
       syncSyncedCount: result.synced,
-      syncError: null,
+      syncError: outcome.syncError,
     });
     if (truncated) {
       logger.warn("aliexpress sync truncated at maxPages; watermark not advanced", {

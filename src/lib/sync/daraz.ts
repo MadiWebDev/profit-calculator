@@ -16,8 +16,9 @@
  *    totals for that order (logged), never invented line data.
  *  - Idempotent upserts via upsertNormalizedOrder (partial-merge:
  *    undefined preserves; merchant costs 0-preserve).
- *  - Plan caps: { orderCap } stops importing at the cap; the rest
- *    are counted in result.overLimit, never deleted.
+ *  - Plan caps: enforced in-module via plan-guard (effective plan
+ *    limit unless { orderCap } overrides); over-cap new orders are
+ *    counted in result.overLimit, never deleted, and hold the watermark.
  *
  * Money contract (src/lib/profit-engine.ts): grossRevenue is
  * tax-exclusive, net of discounts, shipping charged included →
@@ -64,6 +65,13 @@ import {
   type DarazRegion,
 } from "@/lib/daraz";
 import { upsertNormalizedOrder, type NormalizedOrderInput } from "@/lib/sync/order-upsert";
+import {
+  admitOrder,
+  pauseStoreIfPlanPaused,
+  pausedStoreResult,
+  planSyncOutcome,
+  resolveOrderCapTracker,
+} from "@/lib/sync/plan-guard";
 import type { OrderStatus, SyncOptions, SyncResult } from "@/lib/sync/types";
 
 export type { SyncOptions, SyncResult } from "@/lib/sync/types";
@@ -430,6 +438,9 @@ export async function syncDarazStore(
     isActive: true,
   });
   if (!store) throw new Error("Store not found");
+  if (await pauseStoreIfPlanPaused(storeId, teamId, "daraz")) {
+    return pausedStoreResult(storeId, !!(options.since ?? store.lastSyncAt));
+  }
   const region = darazStoreRegion(store);
   if (!region) {
     await StoreModel.findByIdAndUpdate(storeId, {
@@ -443,7 +454,6 @@ export async function syncDarazStore(
   const since = options.since ?? store.lastSyncAt ?? undefined;
   const incremental = !!since;
   const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
-  const orderCap = options.orderCap ?? -1;
 
   await StoreModel.findByIdAndUpdate(storeId, {
     syncStatus: "syncing",
@@ -513,17 +523,7 @@ export async function syncDarazStore(
       logger.warn("daraz cogs map from DB failed (continuing with 0 COGS)", {}, toLogError(e));
     }
 
-    // ── Plan cap baseline ──────────────────────────────────────────
-    let monthlyCount = 0;
-    if (orderCap > 0) {
-      const startOfMonth = new Date();
-      startOfMonth.setDate(1);
-      startOfMonth.setHours(0, 0, 0, 0);
-      monthlyCount = await OrderModel.countDocuments({
-        teamId: store.teamId,
-        orderDate: { $gte: startOfMonth },
-      });
-    }
+    const tracker = await resolveOrderCapTracker(teamId, options);
 
     // ── Orders ─────────────────────────────────────────────────────
     const seenOrderIds = new Set<string>();
@@ -559,10 +559,6 @@ export async function syncDarazStore(
           continue;
         }
         seenOrderIds.add(orderId);
-        if (orderCap > 0 && monthlyCount >= orderCap) {
-          result.overLimit++;
-          continue;
-        }
         try {
           let items: DarazOrderItem[] | null = null;
           try {
@@ -580,19 +576,18 @@ export async function syncDarazStore(
               toLogError(e)
             );
           }
-          await upsertNormalizedOrder(
-            mapDarazOrder(order, items, {
-              teamId,
-              storeId,
-              storeCurrency: store.currency ?? DARAZ_REGIONS[region].currency,
-              transactionFees: feesComplete
-                ? feesByOrder.get(orderId)
-                : undefined,
-              cogsBySku,
-            })
-          );
+          const mapped = mapDarazOrder(order, items, {
+            teamId,
+            storeId,
+            storeCurrency: store.currency ?? DARAZ_REGIONS[region].currency,
+            transactionFees: feesComplete
+              ? feesByOrder.get(orderId)
+              : undefined,
+            cogsBySku,
+          });
+          if (!(await admitOrder(tracker, mapped))) continue;
+          await upsertNormalizedOrder(mapped);
           result.synced++;
-          if (orderCap > 0) monthlyCount++;
         } catch (e) {
           result.skipped++;
           logger.warn("daraz order upsert failed", { orderId }, toLogError(e));
@@ -643,13 +638,17 @@ export async function syncDarazStore(
       teamId: store.teamId,
       storeId: store._id,
     });
+    const outcome = planSyncOutcome(tracker, { truncated });
+    result.overLimit = outcome.overLimit;
     await StoreModel.findByIdAndUpdate(storeId, {
-      syncStatus: "idle",
-      ...(truncated ? {} : { lastSyncAt: watermark }),
+      syncStatus: outcome.syncStatus,
+      // No watermark advance on truncation or cap-skip: unseen/
+      // waiting orders must be re-scanned, not skipped forever.
+      ...(outcome.advanceWatermark ? { lastSyncAt: watermark } : {}),
       ordersCount: totalOrders,
       syncPages: result.pages,
       syncSyncedCount: result.synced,
-      syncError: null,
+      syncError: outcome.syncError,
     });
     if (truncated) {
       logger.warn("daraz sync truncated at maxPages; watermark not advanced", {
