@@ -8,7 +8,11 @@
  *   status "active" | "trialing" | "past_due" (grace period).
  * • When the trial ends AND there is no active subscription, the account is
  *   "archived" — the dashboard is fully blocked and the pricing wall is shown.
- * • past_due subscriptions retain access (grace period — see hasActiveAccess).
+ * • past_due subscriptions retain paid access during the 7-day grace
+ *   period; beyond grace the account drops to the Free plan with the
+ *   distinct "past_due_ended" status (dashboard reachable, Free limits,
+ *   update-payment banner) — the same Free outcome getEffectivePlan
+ *   already enforced, now also true of the displayed plan.
  * • A scheduled cancellation does NOT revoke access until its date — that
  *   period was paid for. An immediate cancellation revokes paid access
  *   NOW, even if a stale future currentPeriodEnd remains on the record
@@ -26,25 +30,46 @@ import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import SubscriptionModel from "@/models/Subscription";
 import TeamModel from "@/models/Team";
-import { hasActiveAccess } from "@/lib/paddle";
-import { subscriptionAccess } from "@/lib/subscription-access";
+import { subscriptionAccess, PAST_DUE_GRACE_MS } from "@/lib/subscription-access";
 
 export type AccountStatus =
-  | "trialing"     // within the 7-day trial window
-  | "active"       // paid subscription is active
-  | "past_due"     // payment failed — short grace period before archival
-  | "cancelled"    // cancelled: within paid period (plan kept) or ended (Free)
-  | "archived";    // trial expired with no paid plan → full wall shown
+  | "trialing"       // within the 7-day trial window
+  | "active"         // paid subscription is active
+  | "past_due"       // payment failed — inside the grace period, paid plan kept
+  | "past_due_ended" // grace expired — now on Free until payment is fixed
+  | "cancelled"      // cancelled: within paid period (plan kept) or ended (Free)
+  | "archived";      // trial expired / paused → wall shown (settings still reachable)
 
 export type PlanLevel = "free" | "starter" | "growth" | "pro";
 
+export type ArchivedReason = "trial_expired" | "paused";
+
 export interface TrialInfo {
   status: AccountStatus;
+  /** Effective/display plan — Free once paid access has ended. */
   plan: PlanLevel;
   trialEndsAt: Date | null;
   daysLeft: number;        // only meaningful when status === "trialing"
   isArchived: boolean;     // shortcut: status === "archived"
   paddleCustomerId?: string;
+  /** Why the account is archived (wall copy); null when not archived. */
+  archivedReason?: ArchivedReason | null;
+  /**
+   * When the past-due grace window ends (status "past_due") or ended
+   * (status "past_due_ended"); null otherwise. Banners show this date.
+   */
+  graceEndsAt?: Date | null;
+  /**
+   * Scheduled-cancellation effective date while paid access is still
+   * running; null when no cancellation is scheduled.
+   */
+  scheduledCancelAt?: Date | null;
+  /**
+   * The paid plan that ended / is ending (cancelled-ended,
+   * past_due_ended, paused, scheduled cancel) — for honest banner and
+   * settings copy ("your Growth plan ended"). Null when not applicable.
+   */
+  previousPlan?: PlanLevel | null;
 }
 
 /**
@@ -76,10 +101,21 @@ export async function getAccountStatus(teamId: string): Promise<TrialInfo> {
     const subPlan = (sub.plan as PlanLevel) || "free";
 
     const access = subscriptionAccess(sub, now);
+    const scheduledCancelAt =
+      access.state === "scheduled-cancel" ? access.accessEndsAt : null;
+    // Grace is measured from the past_due status change (updatedAt),
+    // matching subscriptionAccess. A scheduled end bounds access
+    // instead — that date is when paid access actually stops.
+    const graceEndsAt =
+      s === "past_due"
+        ? scheduledCancelAt ??
+          (sub.updatedAt
+            ? new Date(new Date(sub.updatedAt).getTime() + PAST_DUE_GRACE_MS)
+            : null)
+        : null;
 
     if (access.grantsPaidAccess) {
-      // hasActiveAccess covers "active" | "trialing" | "past_due"; a
-      // legacy cancelled-with-scheduled-end row also grants until its date.
+      // A legacy cancelled-with-scheduled-end row also grants until its date.
       const status: AccountStatus =
         s === "past_due" ? "past_due" : s === "cancelled" ? "cancelled" : "active";
       return {
@@ -89,39 +125,50 @@ export async function getAccountStatus(teamId: string): Promise<TrialInfo> {
         daysLeft: 0,
         isArchived: false,
         paddleCustomerId: customerId,
+        archivedReason: null,
+        graceEndsAt: status === "past_due" ? graceEndsAt : null,
+        scheduledCancelAt,
+        previousPlan: scheduledCancelAt ? subPlan : null,
       };
     }
 
-    if (s === "cancelled" || access.state === "ended") {
-      // Cancellation effective (immediate, or scheduled date passed):
-      // paid access stops NOW — Free plan/limits/labels — but the
-      // account is not archived: data, settings and billing remain
-      // reachable so the user can resubscribe or manage billing.
-      // (past_due grace expiry without a scheduled cancel keeps the
-      // historical access below; only entitlements drop to Free.)
-      if (!(s === "past_due" && !sub.cancelAtPeriodEnd && sub.scheduledChangeAction !== "cancel")) {
-        return {
-          status: "cancelled",
-          plan: "free",
-          trialEndsAt: team?.trialEndsAt ?? null,
-          daysLeft: 0,
-          isArchived: false,
-          paddleCustomerId: customerId,
-        };
-      }
-    }
-
-    if (hasActiveAccess(s)) {
-      // past_due beyond the entitlements grace, no scheduled cancel:
-      // historical behaviour — account stays reachable (limits are
-      // already Free via getEffectivePlan), UI shows the warning state.
+    if (s === "past_due" && !sub.cancelAtPeriodEnd && sub.scheduledChangeAction !== "cancel") {
+      // Past due beyond the grace window, no scheduled cancel: paid
+      // access has ended. The account stays reachable on Free limits
+      // (not archived) with a distinct status so banners/settings can
+      // say "payment failed — you're now on Free, update your card"
+      // instead of still labelling the account with the paid plan.
       return {
-        status: "past_due",
-        plan: subPlan,
+        status: "past_due_ended",
+        plan: "free",
         trialEndsAt: team?.trialEndsAt ?? null,
         daysLeft: 0,
         isArchived: false,
         paddleCustomerId: customerId,
+        archivedReason: null,
+        graceEndsAt,
+        scheduledCancelAt: null,
+        previousPlan: subPlan,
+      };
+    }
+
+    if (s === "cancelled" || access.state === "ended") {
+      // Cancellation effective (immediate, scheduled date passed, or a
+      // past-due scheduled end that has passed): paid access stops NOW
+      // — Free plan/limits/labels — but the account is not archived:
+      // data, settings and billing remain reachable so the user can
+      // resubscribe or manage billing.
+      return {
+        status: "cancelled",
+        plan: "free",
+        trialEndsAt: team?.trialEndsAt ?? null,
+        daysLeft: 0,
+        isArchived: false,
+        paddleCustomerId: customerId,
+        archivedReason: null,
+        graceEndsAt: null,
+        scheduledCancelAt: null,
+        previousPlan: subPlan,
       };
     }
 
@@ -134,6 +181,10 @@ export async function getAccountStatus(teamId: string): Promise<TrialInfo> {
         daysLeft: 0,
         isArchived: true,
         paddleCustomerId: customerId,
+        archivedReason: "paused",
+        graceEndsAt: null,
+        scheduledCancelAt: null,
+        previousPlan: subPlan,
       };
     }
   }
@@ -148,6 +199,10 @@ export async function getAccountStatus(teamId: string): Promise<TrialInfo> {
       daysLeft: 0,
       isArchived: false,
       paddleCustomerId: customerId,
+      archivedReason: null,
+      graceEndsAt: null,
+      scheduledCancelAt: null,
+      previousPlan: null,
     };
   }
 
@@ -164,6 +219,10 @@ export async function getAccountStatus(teamId: string): Promise<TrialInfo> {
       daysLeft,
       isArchived: false,
       paddleCustomerId: customerId,
+      archivedReason: null,
+      graceEndsAt: null,
+      scheduledCancelAt: null,
+      previousPlan: null,
     };
   }
 
@@ -175,6 +234,10 @@ export async function getAccountStatus(teamId: string): Promise<TrialInfo> {
     daysLeft: 0,
     isArchived: true,
     paddleCustomerId: customerId,
+    archivedReason: "trial_expired",
+    graceEndsAt: null,
+    scheduledCancelAt: null,
+    previousPlan: null,
   };
 }
 

@@ -1,20 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Crown } from "lucide-react";
 import { cn } from "@/lib/utils";
-
-interface Meter {
-  key: string;
-  label: string;
-  used: number;
-  limit: number;
-  ratio: number;
-  warn: boolean;
-  exhausted: boolean;
-  unlimited: boolean;
-}
+import {
+  BILLING_URL,
+  visibleUsageMeters,
+  type UsageMeterData,
+} from "@/lib/plan-limit-client";
+import { planDisplayName } from "@/lib/plan-copy";
+import { PLAN_ORDER, type PlanId } from "@/lib/plans";
 
 interface UsageResponse {
   plan: string;
@@ -22,18 +19,34 @@ interface UsageResponse {
   /** Trial window — only present when planSource === "trial". */
   trialEndsAt?: string | null;
   daysLeft?: number | null;
-  meters: Meter[];
+  meters: UsageMeterData[];
   upgradeUrl: string;
 }
 
+function formatResetDate(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  // Reset boundary is UTC (1st of next month) — format in UTC so the
+  // date shown is the date the counter actually resets.
+  return d.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 /**
- * Sidebar usage meter — warns at 80%, shows an upgrade CTA at 100%.
- * Clicking the CTA opens the pricing page (PricingModal lives on /pricing).
+ * Sidebar usage meter — warns near a limit, shows an upgrade CTA at
+ * the cap. Refetches on route change and window focus so an import,
+ * connect or upgrade is reflected without a full reload. The CTA
+ * lands on Settings → Billing & Plan (same target as every 402).
  */
 export function UsageMeter() {
   const [data, setData] = useState<UsageResponse | null>(null);
+  const pathname = usePathname();
 
-  useEffect(() => {
+  const refetch = useCallback(() => {
     let cancelled = false;
     fetch("/api/usage")
       .then((r) => (r.ok ? r.json() : null))
@@ -46,15 +59,34 @@ export function UsageMeter() {
     };
   }, []);
 
+  // Route change (including first mount) — usage may have moved.
+  useEffect(() => refetch(), [refetch, pathname]);
+
+  // Returning to the tab — a sync/upgrade may have landed meanwhile.
+  useEffect(() => {
+    const onFocus = () => refetch();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refetch();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [refetch]);
+
   if (!data) return null;
 
-  // Only show meters that are close to (or at) their limit, plus orders always
-  const visible = data.meters.filter(
-    (m) => m.key === "orders" || m.warn || m.exhausted
-  );
-  if (visible.length === 0) return null;
+  const visible = visibleUsageMeters(data.meters ?? []);
+  const isTrial = data.planSource === "trial";
+  const isGrace = data.planSource === "grace";
+  // Trial/grace labels stay visible even when no meter warns (e.g. an
+  // unlimited-orders plan in grace) — the label is the warning.
+  if (visible.length === 0 && !isTrial && !isGrace) return null;
 
   const anyExhausted = visible.some((m) => m.exhausted);
+  const anyWarn = visible.some((m) => m.warn);
 
   // The plan label is the account's actual plan — NOT the entitlement
   // level. During the 7-day trial getEffectivePlan returns growth-level
@@ -62,15 +94,17 @@ export function UsageMeter() {
   // account's plan is Free — the sidebar chip, the trial banner and
   // Settings all say "Free". Calling it a "Growth plan" here was the
   // contradiction users saw. During a trial, say so plainly instead.
-  const isTrial = data.planSource === "trial";
-  const planLabel = isTrial ? "Free plan" : `${data.plan} plan`;
+  const planName = (PLAN_ORDER as string[]).includes(data.plan)
+    ? planDisplayName(data.plan as PlanId)
+    : data.plan;
+  const planLabel = isTrial ? "Free plan" : `${planName} plan`;
   const trialDaysLeft =
     typeof data.daysLeft === "number" && data.daysLeft > 0 ? data.daysLeft : null;
 
   return (
     <div className="rounded-xl border border-[var(--color-border)] p-3 space-y-2.5">
       <div className="flex items-center justify-between">
-        <p className="text-xs font-semibold text-[var(--color-foreground)] capitalize">
+        <p className="text-xs font-semibold text-[var(--color-foreground)]">
           {planLabel}
         </p>
         {anyExhausted && (
@@ -87,51 +121,82 @@ export function UsageMeter() {
             : ""}
         </p>
       )}
-      {visible.map((m) => (
-        <div key={m.key}>
-          <div className="flex items-center justify-between text-xs mb-1">
-            <span className="text-[var(--color-muted-foreground)]">{m.label}</span>
-            <span
-              className={cn(
-                "font-medium tabular-nums",
-                m.exhausted
-                  ? "text-red-600 dark:text-red-400"
-                  : m.warn
-                    ? "text-amber-600 dark:text-amber-400"
-                    : "text-[var(--color-muted-foreground)]"
-              )}
-            >
-              {m.unlimited ? `${m.used} / ∞` : `${m.used} / ${m.limit}`}
-            </span>
-          </div>
-          {!m.unlimited && (
-            <div
-              className="h-1.5 rounded-full bg-[var(--color-muted)] overflow-hidden"
-              role="progressbar"
-              aria-valuenow={Math.round(m.ratio * 100)}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-label={`${m.label} usage`}
-            >
-              <div
+      {isGrace && (
+        <p className="text-[11px] text-amber-600 dark:text-amber-400">
+          Payment past due — {planName} limits during the grace period.{" "}
+          <Link href={BILLING_URL} className="font-semibold underline">
+            Update payment
+          </Link>
+        </p>
+      )}
+      {visible.map((m) => {
+        const resetDate = m.key === "orders" ? formatResetDate(m.resetAt) : null;
+        return (
+          <div key={m.key}>
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="text-[var(--color-muted-foreground)]">{m.label}</span>
+              <span
                 className={cn(
-                  "h-full rounded-full transition-all",
+                  "font-medium tabular-nums",
                   m.exhausted
-                    ? "bg-red-500"
+                    ? "text-red-600 dark:text-red-400"
                     : m.warn
-                      ? "bg-amber-500"
-                      : "bg-[var(--color-primary)]"
+                      ? "text-amber-600 dark:text-amber-400"
+                      : "text-[var(--color-muted-foreground)]"
                 )}
-                style={{ width: `${Math.min(100, Math.round(m.ratio * 100))}%` }}
-              />
+              >
+                {m.notIncluded
+                  ? "Not included"
+                  : m.unlimited
+                    ? `${m.used} / ∞`
+                    : `${m.used} / ${m.limit}`}
+              </span>
             </div>
-          )}
-        </div>
-      ))}
+            {!m.unlimited && !m.notIncluded && (
+              <div
+                className="h-1.5 rounded-full bg-[var(--color-muted)] overflow-hidden"
+                role="progressbar"
+                aria-valuenow={Math.round(m.ratio * 100)}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label={`${m.label} usage`}
+              >
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-all",
+                    m.exhausted
+                      ? "bg-red-500"
+                      : m.warn
+                        ? "bg-amber-500"
+                        : "bg-[var(--color-primary)]"
+                  )}
+                  style={{ width: `${Math.min(100, Math.round(m.ratio * 100))}%` }}
+                />
+              </div>
+            )}
+            {m.notIncluded && m.used > 0 && (
+              <p className="text-[11px] text-red-600 dark:text-red-400 mt-0.5">
+                {m.used} connected — sync paused on this plan.
+              </p>
+            )}
+            {m.key === "orders" && m.overLimit && (
+              <p className="text-[11px] text-red-600 dark:text-red-400 mt-0.5">
+                Over limit — new imports paused
+                {resetDate ? `. Resets ${resetDate}.` : "."}
+              </p>
+            )}
+            {m.key === "orders" && m.exhausted && !m.overLimit && resetDate && (
+              <p className="text-[11px] text-red-600 dark:text-red-400 mt-0.5">
+                New imports paused. Resets {resetDate}.
+              </p>
+            )}
+          </div>
+        );
+      })}
 
-      {(anyExhausted || visible.some((m) => m.warn)) && (
+      {(anyExhausted || anyWarn) && (
         <Link
-          href={data.upgradeUrl}
+          href={data.upgradeUrl || BILLING_URL}
           className={cn(
             "flex items-center justify-center gap-1.5 w-full rounded-lg px-3 py-1.5",
             "text-xs font-semibold text-white",

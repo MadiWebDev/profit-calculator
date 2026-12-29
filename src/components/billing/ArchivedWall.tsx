@@ -3,21 +3,31 @@
 /**
  * ArchivedWall
  * ─────────────
- * Full-page gate rendered when a user's trial has expired and they have no
- * active paid subscription.
+ * Full-page gate rendered when a user's trial has expired (or their
+ * subscription is paused) and they have no active paid subscription.
+ * Copy is reason-aware: a paused paid subscription is not a trial.
+ *
+ * Settings/billing and data export stay reachable under the wall:
+ * ArchivedGate (below) renders the page instead of the wall for
+ * allowlisted settings paths, and the wall links there. A user must
+ * always be able to reach billing to fix payment, manage the account,
+ * or take their data out.
  *
  * Security notes:
- * - No dashboard HTML is in the DOM — DevTools element deletion reveals nothing.
  * - All data API routes independently return 402 for archived accounts.
  * - PricingModal is rendered with dismissible={false} so Escape / outside-click
- *   cannot close it; the user must upgrade or sign out.
+ *   cannot close it; the user must upgrade, use settings/export, or sign out.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Lock, Clock, Zap, LogOut, Loader2, RefreshCw } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Lock, Clock, Zap, LogOut, Loader2, RefreshCw, Settings, Download } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { Button } from "@/components/ui/button";
 import { PricingModal } from "@/components/billing/PricingModal";
+
+export type ArchivedReason = "trial_expired" | "paused";
 
 interface ArchivedWallProps {
   trialEndedAt?: Date | string | null;
@@ -25,13 +35,31 @@ interface ArchivedWallProps {
   userEmail?:   string;
   teamId?:      string;
   paddleCustomerId?: string;
+  /** Why the account is archived — drives the headline copy. */
+  reason?:      ArchivedReason | null;
+  /** The paid plan that was paused (reason === "paused"). */
+  previousPlan?: string | null;
+}
+
+/**
+ * Paths an archived account may still open: Settings (profile,
+ * billing, stores, ad accounts, notifications, API keys) so payment
+ * can be fixed and the account managed. Everything else gets the wall.
+ */
+export function isArchivedAllowlistedPath(pathname: string | null): boolean {
+  if (!pathname) return false;
+  return pathname === "/dashboard/settings" || pathname.startsWith("/dashboard/settings/");
 }
 
 const UPGRADE_PENDING_KEY = "gpc_upgrade_pending";
 const POLL_INTERVAL_MS = 3000;
 const POLL_MAX_ATTEMPTS = 20; // ~60s — covers normal Paddle webhook delivery
 
-export function ArchivedWall({ trialEndedAt, userName, userEmail, teamId, paddleCustomerId }: ArchivedWallProps) {
+export function ArchivedWall({ trialEndedAt, userName, userEmail, teamId, paddleCustomerId, reason, previousPlan }: ArchivedWallProps) {
+  const isPaused = reason === "paused";
+  const previousPlanName = previousPlan
+    ? previousPlan.charAt(0).toUpperCase() + previousPlan.slice(1)
+    : null;
   const [pricingOpen, setPricingOpen] = useState(false);
   const [activating, setActivating] = useState(false);
   const [activationTimedOut, setActivationTimedOut] = useState(false);
@@ -161,17 +189,26 @@ export function ArchivedWall({ trialEndedAt, userName, userEmail, teamId, paddle
           {/* Headline */}
           <div className="space-y-2">
             <h1 id="archived-wall-heading" className="text-xl sm:text-2xl font-extrabold text-[var(--color-foreground)]">
-              {userName ? `${userName.split(" ")[0]}, your` : "Your"} free trial has ended
+              {isPaused
+                ? `${userName ? `${userName.split(" ")[0]}, your` : "Your"} subscription is paused`
+                : `${userName ? `${userName.split(" ")[0]}, your` : "Your"} free trial has ended`}
             </h1>
-            {formattedDate && (
+            {isPaused ? (
+              <p className="text-sm text-[var(--color-muted-foreground)]">
+                {previousPlanName
+                  ? `Your ${previousPlanName} subscription is paused, so dashboard access is on hold.`
+                  : "Your subscription is paused, so dashboard access is on hold."}
+              </p>
+            ) : formattedDate && (
               <p className="text-sm text-[var(--color-muted-foreground)]">
                 Your 7-day trial expired on{" "}
                 <span className="font-medium text-[var(--color-foreground)]">{formattedDate}</span>.
               </p>
             )}
             <p className="text-sm text-[var(--color-muted-foreground)] leading-relaxed">
-              Your data is safe and waiting. Upgrade to any plan to instantly
-              restore full access — no data loss, no setup required.
+              {isPaused
+                ? "Your data is safe and waiting. Resume or upgrade your plan to restore full access — no data loss, no setup required."
+                : "Your data is safe and waiting. Upgrade to any plan to instantly restore full access — no data loss, no setup required."}
             </p>
           </div>
 
@@ -239,6 +276,25 @@ export function ArchivedWall({ trialEndedAt, userName, userEmail, teamId, paddle
               <RefreshCw className={"h-4 w-4 " + (activating ? "animate-spin" : "")} aria-hidden="true" />
               {activating ? "Checking Status…" : "Already Upgraded? Check Status"}
             </Button>
+            {/* Billing/settings and data export stay reachable under
+                the wall — fixing payment or taking data out must
+                never require upgrading first. */}
+            <div className="flex items-center justify-center gap-4 text-xs">
+              <Link
+                href="/dashboard/settings?tab=billing"
+                className="inline-flex items-center gap-1.5 font-medium text-[var(--color-primary)] hover:underline"
+              >
+                <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                Settings &amp; billing
+              </Link>
+              <a
+                href="/api/privacy/export"
+                className="inline-flex items-center gap-1.5 font-medium text-[var(--color-primary)] hover:underline"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                Export my data
+              </a>
+            </div>
             <button
               onClick={() => signOut({ redirectTo: "/auth/login" })}
               className="w-full flex items-center justify-center gap-1.5 text-xs text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)] transition-colors py-1"
@@ -266,5 +322,61 @@ export function ArchivedWall({ trialEndedAt, userName, userEmail, teamId, paddle
         onComplete={handleCheckoutComplete}
       />
     </>
+  );
+}
+
+/**
+ * ArchivedGate — route allowlist under the wall.
+ *
+ * The dashboard layout is a server component and Next gives it no
+ * pathname, so the allowlist decision happens here on the client:
+ * allowlisted settings paths render the page (with a slim banner and
+ * a way back), everything else renders the wall. Data API routes
+ * still independently 402 for archived accounts, so this gate only
+ * controls which already-authorised settings UI is shown.
+ */
+export function ArchivedGate({
+  children,
+  ...wallProps
+}: ArchivedWallProps & { children: React.ReactNode }) {
+  const pathname = usePathname();
+
+  if (!isArchivedAllowlistedPath(pathname)) {
+    return <ArchivedWall {...wallProps} />;
+  }
+
+  const isPaused = wallProps.reason === "paused";
+  return (
+    <div className="min-h-dvh bg-[var(--color-background)]">
+      <div
+        role="alert"
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200"
+      >
+        <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 flex-1">
+          {isPaused
+            ? "Your subscription is paused. Settings, billing and data export stay available — resume or upgrade to restore the dashboard."
+            : "Your free trial has ended. Settings, billing and data export stay available — upgrade to restore the dashboard."}
+        </span>
+        <a
+          href="/api/privacy/export"
+          className="inline-flex items-center gap-1.5 font-semibold hover:underline"
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          Export my data
+        </a>
+        <Link href="/dashboard" className="font-semibold hover:underline">
+          Back to dashboard
+        </Link>
+        <button
+          onClick={() => signOut({ redirectTo: "/auth/login" })}
+          className="inline-flex items-center gap-1.5 font-semibold hover:underline"
+        >
+          <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+          Sign out
+        </button>
+      </div>
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">{children}</main>
+    </div>
   );
 }

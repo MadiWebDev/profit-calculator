@@ -1,13 +1,19 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-helpers";
-import { getEffectivePlan, getUsage, usageRatio } from "@/lib/entitlements";
-import { getPlanLimits, type PlanId } from "@/lib/plans";
+import { getEffectivePlan, getUsage } from "@/lib/entitlements";
+import { BILLING_URL, buildUsageMeters, ordersResetAt } from "@/lib/plan-limit-client";
 
 /**
  * GET /api/usage
  *
  * Returns the team's effective plan, limits, current usage and per-limit
- * usage ratios for the <UsageMeter/> sidebar widget.
+ * usage meters for the <UsageMeter/> sidebar widget and other client
+ * surfaces that need the effective entitlement (Settings store cap,
+ * Overview AI-insights gate, Team seats).
+ *
+ * Limits come from effective.limits — the entitlement actually in
+ * force (trial = Growth limits, past-due grace = paid limits,
+ * cancelled/past-grace = Free) — never re-derived from a plan name.
  */
 export async function GET(req: Request) {
   const authed = await requireAuth(req, { rateLimitKey: "usage", requireSubscription: false });
@@ -19,20 +25,7 @@ export async function GET(req: Request) {
     getUsage(session.teamId),
   ]);
 
-  const limits = getPlanLimits(effective.plan as PlanId);
-
-  const meters = [
-    { key: "orders", label: "Orders this month", used: usage.ordersThisMonth, limit: limits.ordersPerMonth },
-    { key: "stores", label: "Connected stores", used: usage.stores, limit: limits.stores },
-    { key: "adPlatforms", label: "Ad platforms", used: usage.adPlatforms, limit: limits.adPlatforms },
-    { key: "teamMembers", label: "Team members", used: usage.teamMembers, limit: limits.teamMembers },
-  ].map((m) => ({
-    ...m,
-    ratio: usageRatio(m.used, m.limit),
-    warn: m.limit !== -1 && usageRatio(m.used, m.limit) >= 0.8,
-    exhausted: m.limit !== -1 && m.used >= m.limit,
-    unlimited: m.limit === -1,
-  }));
+  const meters = buildUsageMeters(effective.limits, usage);
 
   return NextResponse.json({
     plan: effective.plan,
@@ -42,8 +35,10 @@ export async function GET(req: Request) {
     // growth-level limits.
     trialEndsAt: effective.trialEndsAt ?? null,
     daysLeft: effective.daysLeft ?? null,
+    limits: effective.limits,
     usage,
     meters,
-    upgradeUrl: "/pricing",
+    ordersResetAt: ordersResetAt().toISOString(),
+    upgradeUrl: BILLING_URL,
   });
 }

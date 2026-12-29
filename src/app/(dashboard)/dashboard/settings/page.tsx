@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { connectDB } from "@/lib/db";
@@ -13,9 +14,17 @@ import type { UserRole, UserPlan } from "@/components/dashboard/RoleContext";
 async function getSettingsData(teamId: string, userId: string) {
   await connectDB();
 
+  // Same subscription lookup as entitlements/trial (string-or-ObjectId
+  // teamId, newest first) — Settings must never show a different
+  // subscription row than the one enforcement resolved.
+  const teamOid = mongoose.Types.ObjectId.isValid(teamId)
+    ? new mongoose.Types.ObjectId(teamId)
+    : teamId;
   const [team, sub, stores, user, adAccounts] = await Promise.all([
     TeamModel.findById(teamId).lean(),
-    SubscriptionModel.findOne({ teamId }).lean(),
+    SubscriptionModel.findOne({ $or: [{ teamId }, { teamId: teamOid }] })
+      .sort({ updatedAt: -1 })
+      .lean(),
     StoreModel.find({ teamId, isActive: true }).lean(),
     UserModel.findById(userId).select("name email image phone displayCurrency timezone onboardingCompleted").lean(),
     AdAccountModel.find({ teamId, isActive: true }).lean(),
@@ -51,6 +60,8 @@ async function getSettingsData(teamId: string, userId: string) {
           hasPaddleSubscription: /^sub_[a-z0-9]+$/i.test(sub.externalId ?? ""),
           currency:          sub.currency,
           trialEndsAt:       (sub as { trialEndsAt?: Date }).trialEndsAt?.toISOString(),
+          scheduledChangeAction: sub.scheduledChangeAction,
+          scheduledChangeAt: sub.scheduledChangeAt?.toISOString(),
         }
       : null,
     stores: stores.map((s) => ({
@@ -58,6 +69,7 @@ async function getSettingsData(teamId: string, userId: string) {
       name:        s.name,
       platform:    s.platform,
       syncStatus:  s.syncStatus,
+      syncError:   s.syncError,
       lastSyncAt:  s.lastSyncAt ? new Date(s.lastSyncAt).toISOString() : undefined,
       ordersCount: s.ordersCount,
       domain:      s.domain,
@@ -69,6 +81,7 @@ async function getSettingsData(teamId: string, userId: string) {
       accountName: a.accountName,
       currency:    a.currency,
       syncStatus:  a.syncStatus,
+      syncError:   a.syncError,
       lastSyncAt:  a.lastSyncAt ? new Date(a.lastSyncAt).toISOString() : undefined,
     })),
     user: {
@@ -107,6 +120,12 @@ export default async function SettingsPage() {
     <SettingsClient
       data={data}
       userPlan={effectivePlan}
+      accountStatus={{
+        status: accountStatus.status,
+        graceEndsAt: accountStatus.graceEndsAt?.toISOString() ?? null,
+        scheduledCancelAt: accountStatus.scheduledCancelAt?.toISOString() ?? null,
+        previousPlan: accountStatus.previousPlan ?? null,
+      }}
       userEmail={session.user.email ?? undefined}
       teamId={user.teamId ?? undefined}
       paddleCustomerId={data.team?.paddleCustomerId}
