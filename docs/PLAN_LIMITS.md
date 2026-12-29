@@ -10,7 +10,7 @@ If this file and the code ever disagree, the code wins and this file is a bug.
 | | Free | Starter ($3) | Growth ($18) | Pro ($29) |
 |---|---|---|---|---|
 | Orders per month | 50 | 100 | 1,000 | Unlimited |
-| Connected stores | 1 | 1 | 2 | Unlimited |
+| Connected stores | 1 | 2 | 2 | Unlimited |
 | Ad platforms | 0 | 1 | 3 | Unlimited |
 | Team | Owner only | Owner only | Owner + 1 | Owner + 5 |
 | AI Profit Insights | — | — | Weekly | Real-time |

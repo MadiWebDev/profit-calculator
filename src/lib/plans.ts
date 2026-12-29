@@ -69,7 +69,7 @@ export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
   },
   starter: {
     ordersPerMonth: 100,
-    stores: 1,
+    stores: 2,
     adPlatforms: 1,
     aiInsights: false,
     aiInsightsFrequency: "none",

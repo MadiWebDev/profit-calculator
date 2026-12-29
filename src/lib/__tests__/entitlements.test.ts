@@ -298,7 +298,7 @@ describe("assertCan — plan × limit matrix", () => {
       await assertCan(team._id.toString(), "stores.connect");
       expect.unreachable();
     } catch (e) {
-      expect((e as EntitlementError).details.upgradeTo).toBe("growth"); // starter also has 1
+      expect((e as EntitlementError).details.upgradeTo).toBe("starter"); // starter covers 2 stores
     }
   });
 });
@@ -356,8 +356,8 @@ describe("boolean gates — plan × action matrix", () => {
 describe("suggestUpgrade — need-based", () => {
   it("numeric: smallest plan covering the need, skipping tiers", () => {
     expect(suggestUpgrade("stores", 1)).toBe("free");
-    expect(suggestUpgrade("stores", 2)).toBe("growth"); // starter also 1
-    expect(suggestUpgrade("stores", 3)).toBe("pro"); // growth caps at 2
+    expect(suggestUpgrade("stores", 2)).toBe("starter"); // starter covers 2
+    expect(suggestUpgrade("stores", 3)).toBe("pro"); // starter and growth both cap at 2
     expect(suggestUpgrade("ordersPerMonth", 50)).toBe("free");
     expect(suggestUpgrade("ordersPerMonth", 51)).toBe("starter");
     expect(suggestUpgrade("ordersPerMonth", 500)).toBe("growth");

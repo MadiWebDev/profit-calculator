@@ -68,7 +68,7 @@ export default function GettingStartedPage() {
           <h3 className="text-lg font-bold text-[var(--color-foreground)] mt-6 mb-2">No Shopify store?</h3>
           <p>
             Use the CSV import on the onboarding screen to upload historical orders instead. We provide a
-            template with all the columns we expect. Plan limits apply: Starter includes 1 store and 100
+            template with all the columns we expect. Plan limits apply: Starter includes 2 stores and 100
             orders a month, Growth 2 stores and 1,000 orders a month, and Pro is unlimited on both.
           </p>
         </section>
