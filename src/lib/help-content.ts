@@ -1,11 +1,21 @@
 /**
  * Help Center content — the single source of truth for the /help FAQ and
- * glossary. Answers must stay consistent with real, verified behaviour:
- * prices are Starter $3 / Growth $18 / Pro $29 per month, every paid plan
- * starts with a 7-day free trial (no card), and billing runs through
- * Paddle. Do not add a price, a feature, or a live-integration claim here
- * without a code or production reference to back it.
+ * glossary. Plan numbers, prices, discounts and trial terms are generated
+ * from PLAN_LIMITS / PLAN_DISPLAY via src/lib/plan-copy.ts, never
+ * hand-written here, so answers cannot drift from the enforced limits.
+ * Billing runs through Paddle. Do not add a feature or a
+ * live-integration claim here without a code or production reference.
  */
+import {
+  discountLabel,
+  planFeatureStrings,
+  planSummarySentence,
+  trialSentence,
+} from "./plan-copy";
+import { PLAN_DISPLAY, TRIAL_DAYS } from "./plans";
+
+const planString = (plan: "starter" | "growth" | "pro", needle: string) =>
+  planFeatureStrings(plan).find((f) => f.includes(needle)) ?? "";
 
 export const HELP_FAQ_CATEGORIES = [
   "Getting started",
@@ -43,16 +53,15 @@ export const HELP_FAQS: HelpFaq[] = [
   {
     id: "trial-no-card",
     category: "Getting started",
-    question: "Do I need a credit card to start the 7-day trial?",
-    answer:
-      "No. Sign up with just your email. No credit card is required until you choose to upgrade after your trial ends.",
+    question: `Do I need a credit card to start the ${TRIAL_DAYS}-day trial?`,
+    answer: `No. Sign up with just your email. ${trialSentence()}`,
   },
   {
     id: "connect-shopify",
     category: "Getting started",
     question: "How do I connect my Shopify store?",
     answer:
-      "After you sign up, onboarding asks for your store domain. Enter it as your-store.myshopify.com, then approve the connection on Shopify's OAuth page. Once approved you are sent back to the dashboard and your orders start syncing. You can add another store later from Dashboard → Stores, within your plan's store limit. Selling elsewhere? The same onboarding screen also connects Amazon, Etsy, eBay, WooCommerce, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce stores, and offers a CSV import if you want historical data first.",
+      "After you sign up, onboarding asks for your store domain. Enter it as your-store.myshopify.com, then approve the connection on Shopify's OAuth page. Once approved you are sent back to the dashboard and your orders start syncing. You can add another store later from Dashboard → Stores, within your plan's connected-store limit. Selling elsewhere? The same onboarding screen also lists Amazon, Etsy, eBay, WooCommerce, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce, and offers a CSV import if you want historical data first. A platform that is not configured yet shows an Upcoming badge and cannot be connected until its keys are deployed.",
   },
   {
     id: "import-historical-orders",
@@ -67,7 +76,7 @@ export const HELP_FAQS: HelpFaq[] = [
     category: "Billing & plans",
     question: "How much does the SaaS platform cost?",
     answer:
-      "Starter is $3/month, Growth is $18/month, and Pro is $29/month. Longer billing saves more: quarterly is 10% off, semiannual is 15% off, and annual is 20% off. Every paid plan starts with a 7-day free trial, no credit card required.",
+      `Starter is $${PLAN_DISPLAY.starter.monthlyPrice}/month, Growth is $${PLAN_DISPLAY.growth.monthlyPrice}/month, and Pro is $${PLAN_DISPLAY.pro.monthlyPrice}/month. Longer billing saves more: quarterly ${discountLabel("quarterly").toLowerCase()}, semiannual ${discountLabel("semiannual").toLowerCase()}, annual ${discountLabel("annual").toLowerCase()}. ${trialSentence()}`,
   },
   {
     id: "who-charges-me",
@@ -79,23 +88,35 @@ export const HELP_FAQS: HelpFaq[] = [
   {
     id: "trial-ends",
     category: "Billing & plans",
-    question: "What happens when my 7-day trial ends?",
+    question: `What happens when my ${TRIAL_DAYS}-day trial ends?`,
     answer:
-      "If you don't subscribe, your account is archived when the trial ends: the dashboard locks and shows an upgrade screen until you choose a plan. You won't be charged — no card is taken during the trial. Your data stays in place while the account is archived, so upgrading brings your dashboard back as it was.",
+      "If you never subscribe, your account is archived when the trial ends: the dashboard locks and shows an upgrade screen until you choose a plan. You won't be charged — no card is taken during the trial. Your data stays in place while the account is archived, so upgrading brings your dashboard back as it was. That is different from cancelling a paid plan: a cancelled paid account moves to the Free plan and keeps working with your data (see the Free plan question below).",
+  },
+  {
+    id: "free-plan",
+    category: "Billing & plans",
+    question: "Is there a free plan after I cancel?",
+    answer: `Yes. Cancelling a paid plan moves your account to the Free plan at the end of the billing period and keeps your data — ${planSummarySentence("free")} CSV import stays available. Only a trial that ends without ever subscribing is archived behind the upgrade screen.`,
+  },
+  {
+    id: "support-priority",
+    category: "Billing & plans",
+    question: "What support do I get on each plan?",
+    answer: `Email support on every paid plan (${planString("starter", "support").toLowerCase()} on Starter and Growth). Pro requests are tagged priority — ${planString("pro", "support").toLowerCase()} — so they are picked up first. There is no live-chat support on any plan; use the contact form or email us and a person replies by email.`,
   },
   {
     id: "invite-team",
     category: "Billing & plans",
     question: "Can I invite my team?",
     answer:
-      "Yes, on Growth and Pro. Starter is solo use. Growth includes 1 team member and Pro includes 5 team members, beyond the account owner.",
+      `Yes, on Growth and Pro. Starter is solo use. Growth includes ${planString("growth", "team member").toLowerCase()} and Pro includes ${planString("pro", "team member").toLowerCase()}, beyond the account owner.`,
   },
   {
     id: "order-limits",
     category: "Billing & plans",
     question: "What are the order and store limits on each plan?",
     answer:
-      "Starter includes 100 orders a month and 1 store, Growth includes 1,000 orders a month and 2 stores, and Pro is unlimited on both. Your current usage is shown in the dashboard sidebar, and you can upgrade any time from Dashboard → Settings → Billing & Plan.",
+      `${planSummarySentence("starter")} ${planSummarySentence("growth")} ${planSummarySentence("pro")} CSV/manual stores do not count against the connected-store limit. Your current usage is shown in the dashboard sidebar, and you can upgrade any time from Dashboard → Settings → Billing & Plan.`,
   },
   // ── Connecting stores & ads ──────────────────────────────────────────
   {
@@ -103,7 +124,7 @@ export const HELP_FAQS: HelpFaq[] = [
     category: "Connecting stores & ads",
     question: "Which platforms does the profit tracker support?",
     answer:
-      "Shopify, Amazon, Etsy, eBay, WooCommerce, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce — connect from onboarding and orders (plus marketplace fees where the platform reports them) sync automatically. CSV import is available for historical orders. Some marketplaces need the platform's app approval before stores can connect; the connect screen says so honestly when that's the case.",
+      "Shopify, Amazon, Etsy, eBay, WooCommerce, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce — connect from onboarding and orders (plus marketplace fees where the platform reports them) sync automatically. CSV import is available for historical orders on every plan. A platform whose connection keys are not deployed yet shows an Upcoming badge and cannot be clicked until they are; the connect screen says so honestly instead of failing mid-connect.",
   },
   {
     id: "connect-meta",
@@ -124,7 +145,7 @@ export const HELP_FAQS: HelpFaq[] = [
     category: "Connecting stores & ads",
     question: "Which ad platforms can I connect?",
     answer:
-      "Meta, Google, TikTok, Pinterest, and Snapchat. Plan limits apply: 1 ad platform on Starter, 3 on Growth, and unlimited on Pro. Connect them from Dashboard → Ad Platforms.",
+      `Meta, Google, TikTok, Pinterest, and Snapchat. Plan limits apply: ${planString("starter", "ad platform").toLowerCase()} on Starter, ${planString("growth", "ad platform").toLowerCase()} on Growth, and ${planString("pro", "ad platform").toLowerCase()} on Pro. Connect them from Dashboard → Ad Platforms.`,
   },
   {
     id: "multi-currency",
@@ -139,7 +160,7 @@ export const HELP_FAQS: HelpFaq[] = [
     category: "Profit & reports",
     question: "How does AI Insights work?",
     answer:
-      "We send your aggregated profit data (no personal customer info) to an AI provider (OpenRouter or Groq), which generates 3 proactive insights about your business. Available on Growth and Pro plans.",
+      `We send your aggregated profit data (no personal customer info) to an AI provider (OpenRouter or Groq), which generates proactive insights about your business. Growth includes ${planString("growth", "AI Profit Insights").toLowerCase()}; Pro includes ${planString("pro", "AI Profit Insights").toLowerCase()}.`,
   },
   {
     id: "net-profit-formula",
@@ -161,7 +182,7 @@ export const HELP_FAQS: HelpFaq[] = [
     category: "Account & security",
     question: "How do I cancel my subscription?",
     answer:
-      "Go to Dashboard → Settings → Billing & Plan and cancel there. Your access continues until the end of the current billing period.",
+      `Go to Dashboard → Settings → Billing & Plan and cancel there. Your paid access continues until the end of the current billing period, then your account moves to the Free plan and keeps your data — ${planSummarySentence("free")}`,
   },
   {
     id: "data-protection",

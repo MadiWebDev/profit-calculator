@@ -30,15 +30,28 @@ import { cn } from "@/lib/utils";
 import { getTiers } from "@/lib/tiers";
 import type { PricingInterval } from "@/lib/tiers";
 import { usePaddlePricing } from "@/hooks/usePaddlePricing";
+import { discountLabel } from "@/lib/plan-copy";
+import type { BillingInterval } from "@/lib/billing";
 
 // ── Interval toggle config ────────────────────────────────────────────────────
 
-const INTERVALS: { iv: PricingInterval; label: string; saving: string | null }[] = [
-  { iv: "month",      label: "Monthly",    saving: null    },
-  { iv: "quarter",    label: "Quarterly",  saving: "−10%"  },
-  { iv: "semiannual", label: "Semiannual", saving: "−15%"  },
-  { iv: "year",       label: "Annual",     saving: "−20%"  },
-];
+// Discount badges come from INTERVAL_META via discountLabel() — the same
+// numbers the pricing page shows, never hand-written percentages.
+const INTERVAL_BILLING: Record<PricingInterval, BillingInterval> = {
+  month: "monthly", quarter: "quarterly", semiannual: "semiannual", year: "annual",
+};
+const INTERVALS: { iv: PricingInterval; label: string; saving: string | null }[] = (
+  [
+    { iv: "month",      label: "Monthly"    },
+    { iv: "quarter",    label: "Quarterly"  },
+    { iv: "semiannual", label: "Semiannual" },
+    { iv: "year",       label: "Annual"     },
+  ] as { iv: PricingInterval; label: string }[]
+).map(({ iv, label }) => ({
+  iv,
+  label,
+  saving: iv === "month" ? null : discountLabel(INTERVAL_BILLING[iv]),
+}));
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 

@@ -11,6 +11,26 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { buildMetadata, buildLocaleLanguages } from "@/lib/seo";
 import { BLOG_POST_LINKS } from "@/lib/blog-posts";
+import {
+  discountLabel,
+  planFeatureStrings,
+  planSummarySentence,
+  trialSentence,
+} from "@/lib/plan-copy";
+import { PLAN_DISPLAY } from "@/lib/plans";
+import { STORE_PLATFORM_IDS, STORE_PLATFORMS } from "@/lib/store-platforms";
+
+// Plan numbers/prices and the store-platform count are generated, never
+// hand-written here, so this page cannot drift from the enforced limits.
+const STORE_PLATFORM_COUNT = STORE_PLATFORM_IDS.filter((id) => id !== "csv_manual").length;
+const STORE_PLATFORM_NAMES = STORE_PLATFORM_IDS
+  .filter((id) => id !== "csv_manual")
+  .map((id) => STORE_PLATFORMS[id].label)
+  .join(", ");
+const aiString = (plan: "growth" | "pro") =>
+  planFeatureStrings(plan).find((f) => f.includes("AI Profit Insights")) ?? "";
+const teamString = (plan: "growth" | "pro") =>
+  planFeatureStrings(plan).find((f) => f.includes("team member")) ?? "";
 
 export const metadata = buildMetadata({
   title: "Free Profit Calculators for Ecommerce",
@@ -34,12 +54,9 @@ const comparisonRows: {
   us: string | boolean;
   them: string | boolean;
 }[] = [
-  { feature: "Starting price",              us: "$3/month",   them: "$35–$49/month" },
+  { feature: "Starting price",              us: `$${PLAN_DISPLAY.starter.monthlyPrice}/month`, them: "$35–$49/month" },
   { feature: "Free trial (no credit card)", us: true,         them: false },
-  { feature: "Shopify integration",         us: true,         them: true },
-  { feature: "Shopify-only integration",     us: true,         them: false },
-  { feature: "CSV import",            us: true,         them: false },
-  { feature: "CSV import (any platform)",   us: true,         them: false },
+  { feature: `${STORE_PLATFORM_COUNT} store platforms + CSV import`, us: true, them: "Varies" },
   { feature: "AI profit insights",          us: true,         them: false },
   { feature: "What-if simulator",           us: true,         them: false },
   { feature: "Ad creative-level profit",    us: true,         them: false },
@@ -51,13 +68,13 @@ const comparisonRows: {
 
 const features = [
   { icon: Sparkles,   title: "AI Profit Insights",       desc: "AI reads your data and tells you exactly why your margin dropped and what to fix. No other profit tracker has this." },
-  { icon: BarChart2,  title: "Shopify Profit Tracking",  desc: "Your Shopify store, plus CSV import for historical data. Built for one ecosystem, done properly." },
+  { icon: BarChart2,  title: "Store Profit Tracking",    desc: `${STORE_PLATFORM_COUNT} store platforms plus CSV import for historical data. A platform shows as Upcoming until its connection keys are deployed — no pretending it is live before it is.` },
   { icon: TrendingUp, title: "What-If Simulator",        desc: "Drag a slider to simulate a price increase, COGS change, or ad spend cut — see projected profit before you commit." },
   { icon: ShoppingBag,title: "Ad Creative Profitability",desc: "See which specific ad creative is actually profitable after COGS, not just which has the best ROAS." },
   { icon: Package,    title: "Tax Set-Aside Estimator",  desc: "Rough quarterly tax estimate based on net profit. Stop being surprised at tax time." },
   { icon: Users,      title: "Team Roles",               desc: "Invite your VA, agency, or accountant with view-only access. Full audit log of every change." },
-  { icon: FileText,   title: "White-Label Reports",      desc: "One-click branded CSV reports for investors, accountants, or your own records." },
-  { icon: Shield,     title: "Starts at $3/month",       desc: "100-order starter plan for side-hustlers. Growth at $18. Pro unlimited at $29. No $39–$249 price shock." },
+  { icon: FileText,   title: "Reports & Exports",        desc: "One-click CSV reports on every plan and PDF reports on Growth and Pro, for investors, accountants, or your own records." },
+  { icon: Shield,     title: `Starts at $${PLAN_DISPLAY.starter.monthlyPrice}/month`, desc: `${planSummarySentence("starter")} Growth $${PLAN_DISPLAY.growth.monthlyPrice}/month, Pro $${PLAN_DISPLAY.pro.monthlyPrice}/month. No $39–$249 price shock.` },
 ];
 
 const testimonials = [
@@ -69,12 +86,12 @@ const testimonials = [
 const faqs = [
   { q: "Are the calculators really free?", a: "Yes — every calculator on GetProfitCalc is completely free, forever. No account needed, no limits, no credit card." },
   { q: "What's the difference between the free calculators and the SaaS platform?", a: "The free calculators are one-off tools you use manually. The SaaS platform connects to your actual store and automatically tracks every order's real profit in real time, with AI insights, goal tracking, and reports." },
-  { q: "Do I need a credit card to start the 7-day trial?", a: "No. Sign up with just your email. No credit card is required until you choose to upgrade after your trial ends." },
-  { q: "Which platforms does the profit tracker support?", a: "Shopify (OAuth), plus CSV import for historical orders. More native integrations are being added regularly." },
-  { q: "How does AI Insights work?", a: "We send your aggregated profit data (no personal customer info) to an AI provider (OpenRouter or Groq), which generates 3 proactive insights about your business. Available on Growth and Pro plans." },
+  { q: "Do I need a credit card to start the free trial?", a: `No. Sign up with just your email. ${trialSentence()}` },
+  { q: "Which platforms does the profit tracker support?", a: `${STORE_PLATFORM_COUNT} store platforms — ${STORE_PLATFORM_NAMES} — plus CSV import for historical orders. A platform that is not configured yet shows an Upcoming badge on the connect screen and cannot be connected until its keys are deployed; the screen says so honestly instead of failing mid-connect.` },
+  { q: "How does AI Insights work?", a: `We send your aggregated profit data (no personal customer info) to an AI provider (OpenRouter or Groq), which generates proactive insights about your business. Growth includes ${aiString("growth").toLowerCase()}; Pro includes ${aiString("pro").toLowerCase()}.` },
   { q: "Can I import historical orders?", a: "Yes. Use our CSV import to upload historical order data, within your plan's monthly order limit. We provide a template with all the columns we expect." },
-  { q: "How much does the SaaS platform cost?", a: "Starter is $3/month, Growth is $18/month, and Pro is $29/month. Longer billing saves more: quarterly is 10% off, semiannual is 15% off, and annual is 20% off. Every paid plan starts with a 7-day free trial, no credit card required." },
-  { q: "Can I invite my team?", a: "Yes, on Growth and Pro. Starter is solo use. Growth includes 1 team member and Pro includes 5 team members, beyond the account owner." },
+  { q: "How much does the SaaS platform cost?", a: `Starter is $${PLAN_DISPLAY.starter.monthlyPrice}/month, Growth is $${PLAN_DISPLAY.growth.monthlyPrice}/month, and Pro is $${PLAN_DISPLAY.pro.monthlyPrice}/month. Longer billing saves more: quarterly ${discountLabel("quarterly").toLowerCase()}, semiannual ${discountLabel("semiannual").toLowerCase()}, annual ${discountLabel("annual").toLowerCase()}. ${trialSentence()}` },
+  { q: "Can I invite my team?", a: `Yes, on Growth and Pro — Starter is solo use. Growth includes ${teamString("growth").toLowerCase()} and Pro includes ${teamString("pro").toLowerCase()}, beyond the account owner.` },
   { q: "Do you support multiple currencies?", a: "Yes. Order profit is converted to your store currency before totals are calculated, so mixed-currency orders are never summed 1:1. Rates come from currencyapi.net, with a fallback provider if it is unavailable." },
 ];
 
@@ -109,7 +126,7 @@ export default function HomePage() {
       <section className="relative overflow-hidden bg-gradient-to-b from-[var(--color-accent)] to-[var(--color-background)] pt-12 pb-14 sm:pt-24 sm:pb-28">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 text-center">
           <Badge variant="success" className="mb-5 text-xs font-semibold">
-            Free Calculators · SaaS Platform from $3/mo · No Credit Card Trial
+            Free Calculators · SaaS Platform from ${PLAN_DISPLAY.starter.monthlyPrice}/mo · No Credit Card Trial
           </Badge>
           <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold text-[var(--color-foreground)] tracking-tight mb-6 leading-tight">
             Know Your Real{" "}
@@ -118,15 +135,15 @@ export default function HomePage() {
             Before You Spend a Dime
           </h1>
           <p className="max-w-2xl mx-auto text-base sm:text-xl text-[var(--color-muted-foreground)] mb-4 leading-relaxed">
-            Free profit calculators for every business model. Plus a full profit-tracking SaaS that actually costs less than a coffee subscription — starting at <strong className="text-[var(--color-foreground)]">$3/month</strong>.
+            Free profit calculators for every business model. Plus a full profit-tracking SaaS that actually costs less than a coffee subscription — starting at <strong className="text-[var(--color-foreground)]">${PLAN_DISPLAY.starter.monthlyPrice}/month</strong>.
           </p>
           <p className="text-sm text-[var(--color-muted-foreground)] mb-8">
-            Real Shopify profit tracking, without the <s className="text-red-500 font-bold">$39–$349/month</s> price tag.
+            Real profit tracking across {STORE_PLATFORM_COUNT} store platforms plus CSV, without the <s className="text-red-500 font-bold">$39–$349/month</s> price tag.
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
             <Button asChild size="lg" className="w-full sm:w-auto text-base font-semibold px-8 gap-2">
               <Link href="/auth/register">
-                Start Free 7-Day Trial <ArrowRight className="h-5 w-5" />
+                Start Free Trial <ArrowRight className="h-5 w-5" />
               </Link>
             </Button>
             <Button asChild size="lg" variant="outline" className="w-full sm:w-auto text-base">
@@ -134,7 +151,7 @@ export default function HomePage() {
             </Button>
           </div>
           <p className="text-xs text-[var(--color-muted-foreground)] mt-4">
-            No credit card required · Cancel anytime · 7-day free trial
+            {trialSentence()} Cancel anytime.
           </p>
         </div>
       </section>
@@ -253,10 +270,10 @@ export default function HomePage() {
           <div className="text-center mb-8 sm:mb-10">
             <Badge variant="outline" className="mb-3">Simple Pricing</Badge>
             <h2 className="text-2xl sm:text-4xl font-bold text-[var(--color-foreground)] mb-3">
-              Starts at <span className="text-[var(--color-primary)]">$3/month</span>
+              Starts at <span className="text-[var(--color-primary)]">${PLAN_DISPLAY.starter.monthlyPrice}/month</span>
             </h2>
             <p className="text-sm sm:text-base text-[var(--color-muted-foreground)] max-w-xl mx-auto">
-              No $39–$349/month price shock. All plans include a 7-day free trial with no credit card required.
+              No $39–$349/month price shock. {trialSentence()}
             </p>
           </div>
 
@@ -265,12 +282,12 @@ export default function HomePage() {
             <div className="rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-card)] p-5 sm:p-6 flex flex-col">
               <h3 className="text-lg font-bold text-[var(--color-foreground)] mb-1">Starter</h3>
               <div className="flex items-end gap-1 mb-1">
-                <span className="text-4xl font-extrabold text-[var(--color-foreground)]">$3</span>
+                <span className="text-4xl font-extrabold text-[var(--color-foreground)]">${PLAN_DISPLAY.starter.monthlyPrice}</span>
                 <span className="text-sm text-[var(--color-muted-foreground)] mb-1">/month</span>
               </div>
               <p className="text-xs text-[var(--color-muted-foreground)] mb-4">Perfect for side-hustlers and early-stage stores.</p>
               <ul className="space-y-2 mb-6 flex-1">
-                {["100 orders/month", "1 store", "Shopify", "CSV import", "Order-level profit", "What-if simulator", "Profit goal tracking", "No team members"].map((f) => (
+                {[...planFeatureStrings("starter"), "Order-level profit", "What-if simulator", "Profit goal tracking"].map((f) => (
                   <li key={f} className="flex items-start gap-2 text-sm text-[var(--color-muted-foreground)]">
                     <CheckCircle className="h-4 w-4 text-[var(--color-primary)] flex-shrink-0 mt-0.5" />
                     {f}
@@ -289,12 +306,12 @@ export default function HomePage() {
               </div>
               <h3 className="text-lg font-bold text-[var(--color-foreground)] mb-1">Growth</h3>
               <div className="flex items-end gap-1 mb-1">
-                <span className="text-4xl font-extrabold text-[var(--color-foreground)]">$18</span>
+                <span className="text-4xl font-extrabold text-[var(--color-foreground)]">${PLAN_DISPLAY.growth.monthlyPrice}</span>
                 <span className="text-sm text-[var(--color-muted-foreground)] mb-1">/month</span>
               </div>
               <p className="text-xs text-[var(--color-muted-foreground)] mb-4">For growing stores ready for real insights.</p>
               <ul className="space-y-2 mb-6 flex-1">
-                {["1,000 orders/month", "2 stores", "Everything in Starter", "AI Profit Insights (weekly)", "Ad creative-level ROI", "3 ad platforms", "Slack alerts", "1 team member"].map((f) => (
+                {[...planFeatureStrings("growth"), "Everything in Starter", "Ad creative-level ROI"].map((f) => (
                   <li key={f} className="flex items-start gap-2 text-sm text-[var(--color-muted-foreground)]">
                     <CheckCircle className="h-4 w-4 text-[var(--color-primary)] flex-shrink-0 mt-0.5" />
                     {f}
@@ -310,12 +327,12 @@ export default function HomePage() {
             <div className="rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-card)] p-5 sm:p-6 flex flex-col">
               <h3 className="text-lg font-bold text-[var(--color-foreground)] mb-1">Pro</h3>
               <div className="flex items-end gap-1 mb-1">
-                <span className="text-4xl font-extrabold text-[var(--color-foreground)]">$29</span>
+                <span className="text-4xl font-extrabold text-[var(--color-foreground)]">${PLAN_DISPLAY.pro.monthlyPrice}</span>
                 <span className="text-sm text-[var(--color-muted-foreground)] mb-1">/month</span>
               </div>
               <p className="text-xs text-[var(--color-muted-foreground)] mb-4">For scaling brands with no limits.</p>
               <ul className="space-y-2 mb-6 flex-1">
-                {["Unlimited orders", "Unlimited stores", "Everything in Growth", "Real-time AI Insights", "All ad platforms", "Public API", "White-label reports", "Priority chat support"].map((f) => (
+                {[...planFeatureStrings("pro"), "Everything in Growth"].map((f) => (
                   <li key={f} className="flex items-start gap-2 text-sm text-[var(--color-muted-foreground)]">
                     <CheckCircle className="h-4 w-4 text-[var(--color-primary)] flex-shrink-0 mt-0.5" />
                     {f}
@@ -329,7 +346,7 @@ export default function HomePage() {
           </div>
 
           <p className="text-center text-xs text-[var(--color-muted-foreground)] mt-5">
-            Save up to 20% with annual billing.{" "}
+            {discountLabel("annual")} with annual billing.{" "}
             <Link href="/pricing" className="underline underline-offset-2 hover:text-[var(--color-foreground)]">
               See full pricing details →
             </Link>
@@ -457,7 +474,7 @@ export default function HomePage() {
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8 text-center">
           <h2 className="text-2xl sm:text-3xl font-bold text-white mb-3">Ready to see your real profit?</h2>
           <p className="text-green-100 mb-6 text-base sm:text-lg">
-            7-day free trial. No credit card. Connect your store in under 2 minutes.
+            {trialSentence()} Connect your store in under 2 minutes.
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             <Button asChild size="lg" variant="secondary" className="font-semibold text-base px-8 w-full sm:w-auto">

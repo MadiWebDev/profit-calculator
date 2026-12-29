@@ -14,7 +14,6 @@ Track true net profit across orders, products, and ad spend — with AI-powered 
   <img src="https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white" />
   <img src="https://img.shields.io/badge/MongoDB-Mongoose-47a248?logo=mongodb&logoColor=white" />
   <img src="https://img.shields.io/badge/Tailwind-v4-38bdf8?logo=tailwindcss&logoColor=white" />
-  <img src="https://img.shields.io/badge/OpenAI-GPT--4o--mini-412991?logo=openai&logoColor=white" />
 </p>
 
 </div>
@@ -25,13 +24,13 @@ Track true net profit across orders, products, and ad spend — with AI-powered 
 
 GetProfitCalc helps e-commerce store owners understand whether they're actually making money. Most merchants know their revenue — few know their net profit after COGS, shipping, platform fees, ad spend, refunds, and chargebacks are accounted for. GetProfitCalc closes that gap.
 
-Merchants connect their Shopify store (or import via CSV), set product COGS, and get a full income-statement-style breakdown in real time. Ad spend from Meta, Google, TikTok, Pinterest, and Snapchat is synced and attributed at the order level so ROAS is calculated against true profit, not just revenue.
+Merchants connect a store on one of 11 supported platforms (Shopify, Amazon, Etsy, eBay, WooCommerce, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre, BigCommerce — a platform shows as Upcoming until its connection keys are deployed) or import via CSV, set product COGS, and get a full income-statement-style breakdown. Ad spend from Meta, Google, TikTok, Pinterest, and Snapchat is synced and attributed at the order level so ROAS is calculated against true profit, not just revenue.
 
 ---
 
-## Shopify-only rebuild (Phases 1–9, 2026-10-25)
+## Shopify rebuild (Phases 1–9, 2026-10-25; multi-platform since)
 
-This app is now Shopify-only. The rebuild (see `docs/FINAL_REPORT.md`
+That rebuild made the app Shopify-focused; store integrations for 10 further platforms plus CSV were added later (see Overview). The rebuild (see `docs/FINAL_REPORT.md`
 for the full report, `docs/AUDIT.md` for the baseline audit and
 `docs/DECISIONS.md` for rationale) added, in phases:
 
@@ -58,7 +57,7 @@ for the full report, `docs/AUDIT.md` for the baseline audit and
   `rollup-daily` cron job; live orders remain the source of truth.
 
 Run the one-time legacy archive after deploying this branch:
-`npx tsx scripts/migrate-shopify-only.ts`. Run deploy-time indexes:
+`npx tsx scripts/migrate-shopify-only.ts` (historical, one-time). Run deploy-time indexes:
 `npx tsx scripts/ensure-indexes.ts`.
 
 ## Features
@@ -72,11 +71,11 @@ Run the one-time legacy archive after deploying this branch:
 - **LTV & Cohort** — Customer lifetime value by acquisition-month cohort, repeat purchase rate, average order value per cohort.
 - **Bundles** — Build composite products from existing SKUs; auto-calculates bundle COGS and estimates gross/net margin.
 - **What-If Simulator** — Interactive sliders for selling price, COGS, shipping, transaction fees, platform fees, ad spend per unit, quantity, and refund rate. Outputs profit per unit, total profit, ROI, break-even price, and break-even units. Recharts cost-breakdown bar chart updates in real time, entirely in-browser with no API calls.
-- **Profit Goals** — Set monthly profit targets. Progress bars are color-coded (green ≥80%, yellow ≥50%, red <50%). Configurable email and Slack alerts fire when progress falls below a threshold.
-- **Reports & Export** — Download five report types as CSV (Profit Summary, Order Detail, Product Margins, Ad Spend ROI, Tax Estimate) with a date-range picker. PDF export on Pro.
+- **Profit Goals** — Set monthly profit targets. Progress bars are color-coded (green ≥80%, yellow ≥50%, red <50%). Configurable email alerts fire when progress falls below a threshold; Slack alerts are on Growth and Pro.
+- **Reports & Export** — Download five report types (Profit Summary, Order Detail, Product Margins, Ad Spend ROI, Tax Estimate) with a date-range picker. CSV on every plan; one-click PDF export on Growth and Pro.
 
 ### AI Insights
-- Powered by OpenAI `gpt-4o-mini`. Compares the last 30 days against the prior 30 days and returns three structured, actionable insights with specific numbers from your own data.
+- Powered via OpenRouter or Groq. Compares the last 30 days against the prior 30 days and returns three structured, actionable insights with specific numbers from your own data.
 - Gated by plan: Growth gets weekly insights, Pro gets real-time. Free/Starter see an upgrade prompt — no API call is made.
 
 ### Team & Access Control
@@ -94,11 +93,11 @@ Viewer-role members get a dedicated read-only dashboard. Navigation items are fi
 ### Settings & Security
 - **API Keys** — Create scoped keys (owner only). The full key is shown once; only a SHA-256 hash is stored. Usage count and last-used timestamp are tracked.
 - **Audit Log** — Timeline of all 19 action types across the workspace (store connections, COGS edits, billing events, team changes, etc.). Auto-expires after 1 year via MongoDB TTL index.
-- **Notifications** — In-app notification bell + email/Slack alerts for goal progress.
+- **Notifications** — In-app notification bell + email alerts for goal progress (Slack alerts on Growth and Pro).
 - **Workspace Settings** — Name, currency, timezone, notification preferences, subscription management.
 
 ### Billing
-Pluggable payment gateway layer — switch between **Dodo Payments** (default) and **Paddle** with one env var:
+Billing runs through **Paddle** (Merchant of Record). Plan limits below mirror `src/lib/plans.ts` (`PLAN_LIMITS`); marketing copy is generated from them in `src/lib/plan-copy.ts`. Email support on every paid plan; Pro support requests are tagged priority.
 
 | Plan | Monthly | Annual | Orders/mo | Stores | Ad Platforms | AI Insights | Extra Team Members | API Access |
 |------|--------:|-------:|:---------:|:------:|:------------:|:-----------:|:------------------:|:----------:|
@@ -107,7 +106,7 @@ Pluggable payment gateway layer — switch between **Dodo Payments** (default) a
 | Growth | $18 | $14.40/mo | 1,000 | 2 | 3 | Weekly | 1 | ✗ |
 | Pro | $29 | $23.20/mo | Unlimited | Unlimited | Unlimited | Real-time | 5 | ✓ |
 
-All new accounts start with a **7-day free trial**. No credit card required.
+All new accounts start with a **7-day free trial at Growth limits**. No credit card required. A trial that ends without subscribing is archived behind an upgrade screen; cancelling a paid plan instead moves the account to the Free plan (50 orders/month, 1 connected store, CSV import) and keeps its data.
 
 ---
 
@@ -122,9 +121,9 @@ All new accounts start with a **7-day free trial**. No credit card required.
 | Forms | `react-hook-form` + `zod` |
 | Database | MongoDB via Mongoose 9 |
 | Auth | NextAuth v5 (Credentials + Google OAuth), `jose` for JWT |
-| Payments | Dodo Payments / Paddle (pluggable) |
+| Payments | Paddle (Merchant of Record) |
 | Email | Resend |
-| AI | OpenAI SDK (`gpt-4o-mini`) |
+| AI | OpenRouter / Groq |
 | Encryption | AES-256 via `crypto-js` (OAuth tokens at rest) |
 | Passwords | `bcryptjs` |
 | CSV | PapaParse |
@@ -438,5 +437,5 @@ This is a private project. All rights reserved.
 ---
 
 <div align="center">
-  Built with Next.js · MongoDB · OpenAI · Dodo Payments
+  Built with Next.js · MongoDB · OpenRouter/Groq · Paddle
 </div>

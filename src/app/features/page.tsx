@@ -7,11 +7,23 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { buildMetadata } from "@/lib/seo";
+import { planFeatureStrings, trialSentence } from "@/lib/plan-copy";
+import { STORE_PLATFORM_IDS, STORE_PLATFORMS } from "@/lib/store-platforms";
+
+// Platform count/names and plan-gated strings are generated, never
+// hand-written, so this page cannot drift from the enforced limits.
+const STORE_PLATFORM_COUNT = STORE_PLATFORM_IDS.filter((id) => id !== "csv_manual").length;
+const STORE_PLATFORM_NAMES = STORE_PLATFORM_IDS
+  .filter((id) => id !== "csv_manual")
+  .map((id) => STORE_PLATFORMS[id].label)
+  .join(", ");
+const planString = (plan: "growth" | "pro", needle: string) =>
+  planFeatureStrings(plan).find((f) => f.includes(needle)) ?? "";
 
 export const metadata = buildMetadata({
   title: "Features — AI Profit Tracking",
   description:
-    "GetProfitCalc features: AI profit insights, product and customer intelligence, guardrails and alerts, multi-currency FX, and Shopify support.",
+    "GetProfitCalc features: AI profit insights, product and customer intelligence, guardrails and alerts, multi-currency FX, and multi-platform store support.",
   path: "/features",
 });
 
@@ -26,18 +38,19 @@ const FEATURES = [
       "Compares current vs. prior 30-day period automatically",
       "Breaks down by ad platform, product, and cost component",
       "Flags anomalies and forecasts the next 30 days of revenue",
-      "Weekly digest on Growth; real-time on Pro",
+      `${planString("growth", "AI Profit Insights")} on Growth; ${planString("pro", "AI Profit Insights").toLowerCase()} on Pro`,
     ],
   },
   {
     icon: Globe,
-    title: "Shopify + CSV Import",
+    title: "Store Platforms + CSV Import",
     badge: "All Plans",
-    desc: "GetProfitCalc is Shopify-only by design: native Shopify OAuth plus CSV import for any platform with no native integration yet.",
+    desc: `${STORE_PLATFORM_COUNT} store platforms — ${STORE_PLATFORM_NAMES} — plus CSV import for historical orders from anywhere. A platform shows as Upcoming and cannot be connected until its connection keys are deployed; the connect screen says so honestly.`,
     points: [
-      "Shopify: OAuth connection, automatic order sync",
-      "Shopify webhooks: real-time order updates",
-      "CSV import: historical orders from any platform — Amazon, BigCommerce, Ecwid, manual",
+      "Shopify: OAuth connection, automatic order sync, real-time webhooks",
+      "Marketplaces and other platforms sync orders and, where the platform reports them, marketplace fees",
+      "Upcoming badge until a platform's keys are deployed — never a connect button that fails mid-flow",
+      "CSV import: historical orders from any platform, on every plan",
     ],
   },
   {
@@ -55,7 +68,7 @@ const FEATURES = [
   {
     icon: ShoppingBag,
     title: "Ad Creative–Level Profit",
-    badge: "Growth + Pro",
+    badge: "All Plans",
     desc: "Campaign-level ROAS is a vanity metric. GetProfitCalc shows you which specific ad creative is profitable after deducting COGS, shipping, and fees — not just which generated the most revenue.",
     points: [
       "Connects to Meta Ads, Google Ads, and TikTok Ads",
@@ -86,14 +99,14 @@ const FEATURES = [
       "Full audit log: who changed what, when",
       "Invite via email with expiring tokens",
       "Remove team members instantly",
-      "Growth includes 1 team member, Pro includes 5",
+      `Growth includes ${planString("growth", "team member").toLowerCase()}, Pro includes ${planString("pro", "team member").toLowerCase()} (beyond the owner)`,
     ],
   },
   {
     icon: FileText,
     title: "Reports & Exports",
     badge: "All Plans",
-    desc: "One-click CSV and PDF reports for every data dimension: profit summary, order detail, product margins, ad spend ROI, and tax estimates.",
+    desc: "One-click reports for every data dimension — profit summary, order detail, product margins, ad spend ROI, and tax estimates. CSV on every plan; PDF on Growth and Pro.",
     points: [
       "Date range picker for any historical period",
       "Profit Summary, Order Detail, Product Margins, Ad Spend ROI, Tax Estimate",
@@ -213,8 +226,8 @@ export default function FeaturesPage() {
       {/* CTA */}
       <section className="py-16 bg-[var(--color-primary)]">
         <div className="mx-auto max-w-3xl px-4 text-center">
-          <h2 className="text-3xl font-bold text-white mb-3">All features. 7-day free trial.</h2>
-          <p className="text-green-100 mb-6">No credit card required. Cancel anytime.</p>
+          <h2 className="text-3xl font-bold text-white mb-3">Start with a free trial.</h2>
+          <p className="text-green-100 mb-6">{trialSentence()} Cancel anytime.</p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             <Button asChild size="lg" variant="secondary" className="font-semibold gap-2">
               <Link href="/auth/register"><Zap className="h-5 w-5" /> Start Free Trial</Link>
