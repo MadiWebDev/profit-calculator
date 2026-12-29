@@ -2,6 +2,35 @@ import type { BillingInterval } from "./billing";
 
 export type PlanId = "free" | "starter" | "growth" | "pro";
 
+/** Plans in ascending order of capability (upgrade suggestions walk this). */
+export const PLAN_ORDER: PlanId[] = ["free", "starter", "growth", "pro"];
+
+/**
+ * Free-trial terms — single source for enforcement AND copy.
+ * New accounts get TRIAL_DAYS days at TRIAL_PLAN limits with no card
+ * taken at signup (register flow collects no payment details; the
+ * trial is granted by setting team.trialEndsAt). When the trial ends
+ * without a subscription the account falls back to Free limits.
+ */
+export const TRIAL_DAYS = 7;
+export const TRIAL_PLAN: PlanId = "growth";
+
+/**
+ * Plan limit numbers (unchanged) and their units — enforcement lives
+ * in src/lib/entitlements.ts / src/lib/order-cap.ts, copy is generated
+ * from these numbers in src/lib/plan-copy.ts:
+ *  - ordersPerMonth: non-cancelled orders counted against the calendar
+ *    month (UTC boundaries) of each order's own orderDate.
+ *  - stores: connected stores EXCLUDING csv_manual (manual/CSV stores
+ *    are exempt and never counted).
+ *  - adPlatforms: DISTINCT platforms among active ad accounts (two
+ *    Meta accounts = 1 platform).
+ *  - teamMembers: total incl. owner; usage = active members + pending
+ *    invites that have not expired.
+ *  - On downgrade the first N stores (oldest first) / first N ad
+ *    platforms keep syncing; the excess is paused-by-plan, never
+ *    deleted or hidden.
+ */
 export interface PlanLimits {
   ordersPerMonth: number;   // -1 = unlimited
   stores: number;
@@ -21,6 +50,8 @@ export interface PlanLimits {
   csvImport: boolean;
   apiAccess: boolean;
   pdfReports: boolean;
+  /** Slack alert channel (pricing has long promised it on Growth+). */
+  slackAlerts: boolean;
 }
 
 export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
@@ -34,6 +65,7 @@ export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
     csvImport: true,
     apiAccess: false,
     pdfReports: false,
+    slackAlerts: false,
   },
   starter: {
     ordersPerMonth: 100,
@@ -45,6 +77,7 @@ export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
     csvImport: true,
     apiAccess: false,
     pdfReports: false,
+    slackAlerts: false,
   },
   growth: {
     ordersPerMonth: 1000,
@@ -56,6 +89,7 @@ export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
     csvImport: true,
     apiAccess: false,
     pdfReports: true,
+    slackAlerts: true,
   },
   pro: {
     ordersPerMonth: -1,
@@ -67,6 +101,7 @@ export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
     csvImport: true,
     apiAccess: true,
     pdfReports: true,
+    slackAlerts: true,
   },
 };
 

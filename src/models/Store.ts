@@ -31,7 +31,13 @@ export interface IStore extends Document {
   syncPages?: number;
   syncSyncedCount?: number;
   syncStartedAt?: Date;
-  syncStatus: "idle" | "syncing" | "error" | "never" | "disconnected";
+  /**
+   * "paused_plan": sync paused because the store is beyond the team's
+   * plan store allowance after a downgrade (see getStoreSyncAllowance
+   * in src/lib/entitlements.ts). Data is kept and stays visible; sync
+   * resumes automatically when the plan allows it again.
+   */
+  syncStatus: "idle" | "syncing" | "error" | "never" | "disconnected" | "paused_plan";
   syncError?: string;
   ordersCount: number;
   isActive: boolean;
@@ -69,7 +75,7 @@ const StoreSchema = new Schema<IStore>(
     syncStartedAt: Date,
     syncStatus: {
       type: String,
-      enum: ["idle", "syncing", "error", "never", "disconnected"],
+      enum: ["idle", "syncing", "error", "never", "disconnected", "paused_plan"],
       default: "never",
     },
     syncError: String,
