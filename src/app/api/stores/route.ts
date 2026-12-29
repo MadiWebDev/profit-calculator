@@ -48,23 +48,49 @@ export async function POST(req: Request) {
   if ("response" in parsed) return parsed.response;
   const { platform, name, domain, accessToken, refreshToken } = parsed.data;
 
-  // Plan limit: connected stores
-  const ent = await checkEntitlement(session.teamId, "stores.connect");
-  if ("response" in ent) return ent.response;
-
   try {
     await connectDB();
+    const teamOid = toObjectId(session.teamId);
 
-    const store = await StoreModel.create({
-      teamId: toObjectId(session.teamId),
+    // Dedupe / reconnect semantics (Wave B2): the same team + platform
+    // + domain (or name, when no domain is given — e.g. csv_manual
+    // stores) is the SAME store, never a second row. An active match
+    // is updated in place and consumes no new slot; an inactive match
+    // is reactivated and does consume one. csv_manual is exempt from
+    // the store cap entirely (never counted, see entitlements.ts).
+    const normalize = (v: string | undefined) => v?.trim().toLowerCase() ?? "";
+    const candidates = await StoreModel.find({ teamId: teamOid, platform })
+      .select("_id name domain isActive")
+      .lean();
+    const existing = candidates.find((c) =>
+      domain
+        ? normalize(c.domain) === normalize(domain) && normalize(domain) !== ""
+        : normalize(c.name) === normalize(name)
+    );
+
+    if (!existing?.isActive && platform !== "csv_manual") {
+      // Plan limit: connected stores (new or reactivated row only)
+      const ent = await checkEntitlement(session.teamId, "stores.connect");
+      if ("response" in ent) return ent.response;
+    }
+
+    const set: Record<string, unknown> = {
+      teamId: teamOid,
       name,
       platform,
-      domain,
-      accessToken: accessToken ? encrypt(accessToken) : undefined,
-      refreshToken: refreshToken ? encrypt(refreshToken) : undefined,
-      syncStatus: "never",
+      ...(domain ? { domain } : {}),
+      ...(accessToken ? { accessToken: encrypt(accessToken) } : {}),
+      ...(refreshToken ? { refreshToken: encrypt(refreshToken) } : {}),
       isActive: true,
-    });
+    };
+    const store = existing
+      ? await StoreModel.findByIdAndUpdate(
+          existing._id,
+          { $set: set },
+          { new: true }
+        )
+      : await StoreModel.create({ ...set, syncStatus: "never" });
+    if (!store) return fail("Failed to create store", 500, "STORE_CREATE_FAILED");
 
     try {
       await logAudit({
@@ -81,7 +107,8 @@ export async function POST(req: Request) {
 
     return NextResponse.json(
       { id: store._id.toString(), name: store.name, platform: store.platform },
-      { status: 201 }
+      // 200 for a deduped reconnect/reactivation, 201 for a new row.
+      { status: existing ? 200 : 201 }
     );
   } catch (err) {
     logger.error("store create failed", toLogError(err), { teamId: session.teamId });

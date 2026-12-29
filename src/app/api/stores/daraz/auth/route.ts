@@ -49,8 +49,8 @@ export async function GET() {
  *     SG/MY/TH/VN/PH/ID Lazada); state carries { teamId, region }
  *     HMAC-signed via oauth-state + nonce cookie.
  *  4. Returns the venture authorization URL.
- * Plan entitlement (stores.connect) is enforced at the callback,
- * where the seller identity is known and reconnects can be exempted.
+ * Plan entitlement (stores.connect) is pre-checked here and
+ * re-checked authoritatively at the callback.
  */
 export async function POST(req: Request) {
   const session = await auth();
@@ -87,6 +87,34 @@ export async function POST(req: Request) {
     );
   }
   const region = body.region;
+
+  // Plan-limit pre-check (Wave B2): block BEFORE sending the merchant
+  // to the provider when the store cap is already reached — unless
+  // they already have an active daraz store, in which case this may
+  // be a reconnect/token refresh of that store (the auth route cannot
+  // know which shop they will pick). The callback, which knows the
+  // shop identity, remains authoritative and re-checks. These POST
+  // routes return JSON for the onboarding UI, so the block is the 402
+  // entitlement body (json.error is displayed), not a redirect a
+  // fetch() would silently follow to HTML.
+  {
+    const { checkEntitlement } = await import("@/lib/entitlements");
+    const { connectDB } = await import("@/lib/db");
+    const { default: StoreModel } = await import("@/models/Store");
+    const mongoose = (await import("mongoose")).default;
+    await connectDB();
+    const hasActivePlatformStore = mongoose.Types.ObjectId.isValid(teamId)
+      ? await StoreModel.exists({
+          teamId: new mongoose.Types.ObjectId(teamId),
+          platform: "daraz",
+          isActive: true,
+        })
+      : null;
+    if (!hasActivePlatformStore) {
+      const ent = await checkEntitlement(teamId, "stores.connect");
+      if ("response" in ent) return ent.response;
+    }
+  }
 
   const nonce = await issueOAuthNonce(DARAZ_NONCE_COOKIE);
   const state = encodeOAuthState({ teamId, platform: "daraz", region }, nonce);

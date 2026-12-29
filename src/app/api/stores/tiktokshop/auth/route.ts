@@ -42,8 +42,8 @@ export async function GET() {
  *     { region: "US" } selects the US consent host for public
  *     (service_id) apps; other regions use the ROW host. The
  *     custom-app app_key URL is region-agnostic.
- * Plan entitlement (stores.connect) is enforced at the callback,
- * where the shop identity is known and reconnects can be exempted.
+ * Plan entitlement (stores.connect) is pre-checked here and
+ * re-checked authoritatively at the callback.
  */
 export async function POST(req: Request) {
   const session = await auth();
@@ -78,6 +78,34 @@ export async function POST(req: Request) {
     if (typeof body?.region === "string") region = body.region;
   } catch {
     // No/invalid JSON body — region hint is optional.
+  }
+
+  // Plan-limit pre-check (Wave B2): block BEFORE sending the merchant
+  // to the provider when the store cap is already reached — unless
+  // they already have an active tiktokshop store, in which case this may
+  // be a reconnect/token refresh of that store (the auth route cannot
+  // know which shop they will pick). The callback, which knows the
+  // shop identity, remains authoritative and re-checks. These POST
+  // routes return JSON for the onboarding UI, so the block is the 402
+  // entitlement body (json.error is displayed), not a redirect a
+  // fetch() would silently follow to HTML.
+  {
+    const { checkEntitlement } = await import("@/lib/entitlements");
+    const { connectDB } = await import("@/lib/db");
+    const { default: StoreModel } = await import("@/models/Store");
+    const mongoose = (await import("mongoose")).default;
+    await connectDB();
+    const hasActivePlatformStore = mongoose.Types.ObjectId.isValid(teamId)
+      ? await StoreModel.exists({
+          teamId: new mongoose.Types.ObjectId(teamId),
+          platform: "tiktokshop",
+          isActive: true,
+        })
+      : null;
+    if (!hasActivePlatformStore) {
+      const ent = await checkEntitlement(teamId, "stores.connect");
+      if ("response" in ent) return ent.response;
+    }
   }
 
   const nonce = await issueOAuthNonce(TIKTOK_SHOP_NONCE_COOKIE);

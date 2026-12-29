@@ -17,7 +17,16 @@ import { syncTikTokAdSpend } from "@/lib/sync/tiktok-ads";
 import { syncGoogleAdSpend } from "@/lib/sync/google-ads";
 import { syncPinterestAdSpend } from "@/lib/sync/pinterest-ads";
 import { syncSnapchatAdSpend } from "@/lib/sync/snapchat-ads";
-import { checkEntitlement } from "@/lib/entitlements";
+import {
+  getEffectivePlan,
+  getStoreSyncAllowance,
+  getAdSyncAllowance,
+  type EffectivePlan,
+  type StoreSyncAllowance,
+  type AdSyncAllowance,
+} from "@/lib/entitlements";
+import { dispatchNotification } from "@/lib/notify";
+import { safeDecrypt } from "@/lib/encryption";
 import { sendGoalAlertEmail, sendDunningEmail, sendProfitReportEmail } from "@/lib/email";
 import { calcDashboardMetrics } from "@/lib/profit-extended";
 import { logger, toLogError } from "@/lib/logger";
@@ -40,16 +49,39 @@ import type { CronJobResult } from "@/lib/cron-runner";
 const SYNC_PLATFORMS = SYNCABLE_PLATFORMS;
 
 async function syncOneStore(
-  store: { _id: mongoose.Types.ObjectId; platform: string; teamId: mongoose.Types.ObjectId }
-): Promise<{ ok: boolean; orders: number }> {
+  store: {
+    _id: mongoose.Types.ObjectId;
+    platform: string;
+    teamId: mongoose.Types.ObjectId;
+    syncStatus?: string;
+  },
+  planCache: Map<string, Promise<EffectivePlan>>,
+  allowanceCache: Map<string, Promise<StoreSyncAllowance>>
+): Promise<{ ok: boolean; orders: number; pausedByPlan?: boolean }> {
   const storeId = store._id.toString();
   const teamId = store.teamId.toString();
   try {
-    // Respect plan order caps inside the sync libs; skip teams over their limit
-    const ent = await checkEntitlement(teamId, "orders.import", { count: 0 });
-    if ("response" in ent) {
-      logger.info("cron sync skipped — team over plan limit", { storeId, teamId });
-      return { ok: true, orders: 0 };
+    // Downgrade allowance: stores beyond the plan's store limit are
+    // paused-by-plan — skipped here and stamped paused_plan so the UI
+    // can say why. Data is untouched; upgrading (or disconnecting an
+    // earlier store) un-pauses on the next run.
+    let allowanceP = allowanceCache.get(teamId);
+    if (!allowanceP) {
+      allowanceP = getStoreSyncAllowance(teamId);
+      allowanceCache.set(teamId, allowanceP);
+    }
+    const allowance = await allowanceP;
+    if (allowance.pausedStoreIds.has(storeId)) {
+      if (store.syncStatus !== "paused_plan") {
+        await StoreModel.updateOne({ _id: store._id }, { $set: { syncStatus: "paused_plan" } });
+      }
+      logger.info("cron sync skipped — store paused by plan allowance", { storeId, teamId });
+      return { ok: true, orders: 0, pausedByPlan: true };
+    }
+    if (store.syncStatus === "paused_plan") {
+      // Back within the allowance (upgrade / earlier store removed):
+      // clear the paused stamp; the syncer sets its own status.
+      await StoreModel.updateOne({ _id: store._id }, { $set: { syncStatus: "idle" } });
     }
 
     const syncer = await getStoreSyncer(store.platform);
@@ -58,7 +90,15 @@ async function syncOneStore(
       logger.info("cron sync skipped — no sync loader for platform", { storeId, platform: store.platform });
       return { ok: true, orders: 0 };
     }
-    const r = await syncer(storeId, teamId, {});
+    // Pass the plan's monthly order cap; sync modules self-cap new
+    // imports at it (updates to existing orders still flow).
+    let planP = planCache.get(teamId);
+    if (!planP) {
+      planP = getEffectivePlan(teamId);
+      planCache.set(teamId, planP);
+    }
+    const effective = await planP;
+    const r = await syncer(storeId, teamId, { orderCap: effective.limits.ordersPerMonth });
     return { ok: true, orders: r.synced ?? 0 };
   } catch (err) {
     logger.error("cron store sync failed", toLogError(err), { storeId, teamId });
@@ -77,19 +117,23 @@ export async function jobSyncStores(): Promise<CronJobResult> {
     platform: { $in: SYNC_PLATFORMS },
     syncStatus: { $ne: "disconnected" },
   })
-    .select("_id platform teamId")
+    .select("_id platform teamId syncStatus")
     .lean();
 
   let succeeded = 0;
   let failed = 0;
   let orders = 0;
+  let pausedByPlan = 0;
   const errors: string[] = [];
+  const planCache = new Map<string, Promise<EffectivePlan>>();
+  const allowanceCache = new Map<string, Promise<StoreSyncAllowance>>();
 
   for (const store of stores) {
-    const r = await syncOneStore(store);
+    const r = await syncOneStore(store, planCache, allowanceCache);
     if (r.ok) {
       succeeded++;
       orders += r.orders;
+      if (r.pausedByPlan) pausedByPlan++;
     } else {
       failed++;
       errors.push(store._id.toString());
@@ -98,7 +142,7 @@ export async function jobSyncStores(): Promise<CronJobResult> {
 
   return {
     status: failed > 0 ? "partial" : "succeeded",
-    stats: { stores: stores.length, succeeded, failed, orders },
+    stats: { stores: stores.length, succeeded, failed, orders, pausedByPlan },
     ...(failed > 0 ? { error: `${failed} store(s) failed: ${errors.slice(0, 5).join(", ")}` } : {}),
   };
 }
@@ -125,6 +169,8 @@ export async function jobRefreshAdSpend(): Promise<CronJobResult> {
   let succeeded = 0;
   let failed = 0;
   let skipped = 0;
+  let pausedByPlan = 0;
+  const allowanceCache = new Map<string, Promise<AdSyncAllowance>>();
 
   for (const acct of accounts) {
     const accountId = acct._id.toString();
@@ -132,6 +178,24 @@ export async function jobRefreshAdSpend(): Promise<CronJobResult> {
     const sync = syncers[acct.platform];
     if (!sync) {
       skipped++;
+      continue;
+    }
+    // Downgrade allowance: only the plan's first N ad platforms keep
+    // refreshing; paused platforms are skipped and logged.
+    let allowanceP = allowanceCache.get(teamId);
+    if (!allowanceP) {
+      allowanceP = getAdSyncAllowance(teamId);
+      allowanceCache.set(teamId, allowanceP);
+    }
+    const allowance = await allowanceP;
+    if (allowance.pausedPlatforms.has(acct.platform)) {
+      pausedByPlan++;
+      skipped++;
+      logger.info("cron ad-spend refresh skipped — platform paused by plan allowance", {
+        accountId,
+        teamId,
+        platform: acct.platform,
+      });
       continue;
     }
     try {
@@ -145,13 +209,16 @@ export async function jobRefreshAdSpend(): Promise<CronJobResult> {
 
   return {
     status: failed > 0 ? "partial" : "succeeded",
-    stats: { accounts: accounts.length, succeeded, failed, skipped },
+    stats: { accounts: accounts.length, succeeded, failed, skipped, pausedByPlan },
   };
 }
 
 /**
- * Recompute goal progress for the current month and send alert emails.
- * Alerts have a 24h cooldown per goal (lastAlertSentAt).
+ * Recompute goal progress for the current month and send goal-behind
+ * alerts: email (email_goal_behind pref, default on) and/or Slack +
+ * in-app (slack_goal_behind pref + webhook; plan-checked at dispatch).
+ * Alerts have a 24h cooldown per goal (lastAlertSentAt), stamped only
+ * on an actual dispatch.
  */
 export async function jobGoalAlerts(): Promise<CronJobResult> {
   await connectDB();
@@ -226,7 +293,30 @@ export async function jobGoalAlerts(): Promise<CronJobResult> {
           : null;
 
         const recipient = owner as { email?: string; name?: string } | null;
-        if (recipient?.email) {
+
+        // Notification preferences (Team.notifPrefs, set via
+        // /api/settings/notifications): email_goal_behind defaults on,
+        // slack_goal_behind defaults off. The Slack fan-out is
+        // plan-checked again inside dispatchNotification (alerts.slack),
+        // so a downgraded team keeps the in-app alert only.
+        // margin-drop / sync-error preferences have no sender yet —
+        // they are stored but nothing sends on them (not faked here).
+        const prefs = ((team as unknown as {
+          notifPrefs?: {
+            email_goal_behind?: boolean;
+            slack_goal_behind?: boolean;
+            slackWebhookUrlEncrypted?: string;
+          };
+        } | null)?.notifPrefs ?? {});
+        const emailEnabled = prefs.email_goal_behind ?? true;
+        const slackWebhookUrl =
+          prefs.slack_goal_behind === true
+            ? safeDecrypt(prefs.slackWebhookUrlEncrypted) ?? undefined
+            : undefined;
+
+        let alertDispatched = false;
+
+        if (emailEnabled && recipient?.email) {
           try {
             await sendGoalAlertEmail(
               recipient.email,
@@ -236,16 +326,53 @@ export async function jobGoalAlerts(): Promise<CronJobResult> {
               goal.targetProfit,
               progressPercent
             );
-            alertsSent++;
-            await ProfitGoalModel.updateOne(
-              { _id: goal._id },
-              { $set: { lastAlertSentAt: new Date() } }
-            );
+            alertDispatched = true;
           } catch (err) {
             logger.error("goal alert email failed", toLogError(err), {
               goalId: goal._id.toString(),
             });
           }
+        } else if (!emailEnabled) {
+          logger.info("goal alert email suppressed by notification preference", {
+            goalId: goal._id.toString(),
+          });
+        }
+
+        if (slackWebhookUrl) {
+          try {
+            const fmt = new Intl.NumberFormat("en-US", {
+              style: "decimal",
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            });
+            await dispatchNotification({
+              teamId: goal.teamId.toString(),
+              type: "goal_behind",
+              title: `Profit goal alert — ${month}`,
+              body: `You're at ${progressPercent.toFixed(0)}% of your ${month} profit goal. Current: ${fmt.format(currentProfit)} / Target: ${fmt.format(goal.targetProfit)}.`,
+              severity: progressPercent < 50 ? "error" : "warning",
+              actionUrl: "/dashboard/goals",
+              actionLabel: "View Goals",
+              slackWebhookUrl,
+              channels: ["in_app", "slack"],
+              metadata: { month, currentProfit, targetProfit: goal.targetProfit, progressPercent },
+            });
+            alertDispatched = true;
+          } catch (err) {
+            logger.error("goal alert Slack dispatch failed", toLogError(err), {
+              goalId: goal._id.toString(),
+            });
+          }
+        }
+
+        // Cooldown is stamped only when an alert actually went out —
+        // a preference-suppressed alert must not look delivered.
+        if (alertDispatched) {
+          alertsSent++;
+          await ProfitGoalModel.updateOne(
+            { _id: goal._id },
+            { $set: { lastAlertSentAt: new Date() } }
+          );
         }
       }
     } catch (err) {

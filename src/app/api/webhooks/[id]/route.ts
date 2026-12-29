@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-helpers";
 import { fail, toObjectId } from "@/lib/validation";
-import { checkEntitlement } from "@/lib/entitlements";
 import { withRateLimit } from "@/lib/rate-limit";
 import { connectDB } from "@/lib/db";
 import { logAudit } from "@/lib/audit";
@@ -13,7 +12,9 @@ interface RouteContext {
 
 /**
  * DELETE /api/webhooks/[id] — remove an outbound webhook subscription.
- * Permission: manage:apikeys. Plan: api.access (Pro).
+ * Permission: manage:apikeys. Deliberately NOT plan-gated: a team that
+ * downgraded off Pro (delivery already stops at emit time) must still
+ * be able to remove its subscriptions. Create/list stay api.access.
  */
 export async function DELETE(req: Request, ctx: RouteContext) {
   const rl = await withRateLimit(req, "strict", "webhooks-delete");
@@ -22,9 +23,6 @@ export async function DELETE(req: Request, ctx: RouteContext) {
   const result = await requireAuth(req, { permission: "manage:apikeys" });
   if (result instanceof NextResponse) return result;
   const { session } = result;
-
-  const ent = await checkEntitlement(session.teamId, "api.access");
-  if ("response" in ent) return ent.response;
 
   const { id } = await ctx.params;
   let oid;
