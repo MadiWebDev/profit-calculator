@@ -10,6 +10,7 @@ import { requireAuth } from "@/lib/api-helpers";
 import { parseBody, toObjectId } from "@/lib/validation";
 import { connectDB } from "@/lib/db";
 import ScheduledReportModel from "@/models/ScheduledReport";
+import { checkEntitlement } from "@/lib/entitlements";
 
 const CreateSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -36,6 +37,12 @@ export async function POST(req: Request) {
   const parsed = await parseBody(req, CreateSchema);
   if ("response" in parsed) return parsed.response;
   const b = parsed.data;
+  // PDF reports are a Growth/Pro feature (pdf.reports); CSV stays on
+  // every plan. Delivery re-checks too (cron route) for downgrades.
+  if (b.format === "pdf") {
+    const ent = await checkEntitlement(session.teamId, "pdf.reports");
+    if ("response" in ent) return ent.response;
+  }
   await connectDB();
   const doc = await ScheduledReportModel.create({ teamId: toObjectId(session.teamId), ...b });
   return NextResponse.json({ id: doc._id.toString() }, { status: 201 });

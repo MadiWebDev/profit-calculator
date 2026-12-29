@@ -10,12 +10,18 @@
  * (1s, 4s). After the final failure the subscription records lastError;
  * subscriptions are NOT auto-disabled (a separate health view can do that).
  * Delivery never throws — callers fire and forget.
+ *
+ * Plan gate: delivery is re-checked against apiAccess (Pro) at emit
+ * time. A team that created subscriptions then downgraded stops
+ * receiving deliveries (subscriptions are kept, not deleted, and
+ * resume on upgrade; DELETE stays ungated so they can clean up).
  */
 import crypto from "crypto";
 import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import { decrypt } from "@/lib/encryption";
 import { logger } from "@/lib/logger";
+import { getEffectivePlan } from "@/lib/entitlements";
 import {
   WebhookSubscriptionModel,
   type OutboundWebhookEvent,
@@ -78,6 +84,15 @@ export async function emitOutboundWebhook(
   data: Record<string, unknown>
 ): Promise<void> {
   try {
+    const effective = await getEffectivePlan(teamId.toString());
+    if (!effective.limits.apiAccess) {
+      logger.info("outbound webhook: delivery skipped — API access not on team's plan", {
+        teamId: teamId.toString(),
+        plan: effective.plan,
+        event,
+      });
+      return;
+    }
     await connectDB();
     const subs = await WebhookSubscriptionModel.find({
       teamId,

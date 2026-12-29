@@ -8,6 +8,7 @@ import { auth } from "@/lib/auth";
 import { parseBody, fail, toObjectId } from "@/lib/validation";
 import { logAudit } from "@/lib/audit";
 import { logger, toLogError } from "@/lib/logger";
+import { assertCan, EntitlementError, entitlementResponse } from "@/lib/entitlements";
 import mongoose from "mongoose";
 
 const AcceptBodySchema = z
@@ -72,6 +73,29 @@ export async function POST(req: Request) {
   const dbUser = await UserModel.findById(userId).select("teamId").lean();
   if (dbUser?.teamId && dbUser.teamId.toString() !== team._id.toString()) {
     return fail("This account already belongs to another workspace", 409, "ALREADY_ON_TEAM");
+  }
+
+  // Plan re-check at accept time: an invite issued on a paid plan must
+  // not activate after a downgrade/trial-end left the team over its
+  // seat limit. The pending invite already counts toward usage
+  // (getUsage counts unexpired pending invites), and activation does
+  // not change the seat count, so this asserts used <= limit with
+  // count 0 — the invite being accepted is never double-counted.
+  try {
+    await assertCan(team._id.toString(), "team.invite", { count: 0 });
+  } catch (e) {
+    if (e instanceof EntitlementError) {
+      const r = entitlementResponse(e);
+      return NextResponse.json(
+        {
+          ...r.body,
+          error:
+            "This invite can no longer be accepted — the workspace is over its plan's team-member limit. Ask the workspace owner to upgrade their plan or free a seat, then try again.",
+        },
+        { status: r.status }
+      );
+    }
+    throw e;
   }
 
   // Accept: activate membership, clear the single-use token

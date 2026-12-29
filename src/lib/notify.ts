@@ -1,11 +1,23 @@
 /**
  * Unified notification dispatcher.
  * Sends in-app, email, and/or Slack based on team alert config.
+ *
+ * Plan gate: the Slack channel is re-checked at send time
+ * (alerts.slack — Growth/Pro, trials on Growth limits). A team that
+ * configured Slack then downgraded keeps its in-app notifications;
+ * only the Slack fan-out is skipped (and logged), never faked.
+ * Note: the "email" channel here only records intent in sentVia —
+ * actual alert emails are sent by their jobs (e.g. goal alerts in
+ * src/lib/jobs.ts). There is no margin-drop or sync-error email/Slack
+ * sender yet, so those notification preferences currently have no
+ * sender to honour them (documented, not faked).
  */
 import { connectDB } from "@/lib/db";
 import NotificationModel, { type NotificationType } from "@/models/Notification";
 import mongoose from "mongoose";
 import { logger } from "@/lib/logger";
+import { getEffectivePlan } from "@/lib/entitlements";
+import { validateOutboundUrl } from "@/lib/ssrf";
 
 interface DispatchOptions {
   teamId: string;
@@ -25,7 +37,19 @@ interface DispatchOptions {
 export async function dispatchNotification(opts: DispatchOptions) {
   await connectDB();
 
-  const sentVia: ("in_app" | "email" | "slack")[] = opts.channels ?? ["in_app"];
+  let sentVia: ("in_app" | "email" | "slack")[] = opts.channels ?? ["in_app"];
+
+  if (sentVia.includes("slack")) {
+    const effective = await getEffectivePlan(opts.teamId);
+    if (!effective.limits.slackAlerts) {
+      logger.info("notify: Slack skipped — not on team's plan", {
+        teamId: opts.teamId,
+        plan: effective.plan,
+        type: opts.type,
+      });
+      sentVia = sentVia.filter((c) => c !== "slack");
+    }
+  }
 
   // Always create in-app notification
   await NotificationModel.create({
@@ -80,6 +104,15 @@ export async function sendSlackNotification(
     });
   }
 
+  // Slack webhooks are only valid on hooks.slack.com; allowlist that
+  // exact host (https only) and SSRF-check anything else.
+  let isSlackHost = false;
+  try { const u = new URL(webhookUrl); isSlackHost = u.protocol === "https:" && u.hostname === "hooks.slack.com"; } catch { /* invalid URL falls through to guard */ }
+  const check = isSlackHost ? { ok: true as const } : await validateOutboundUrl(webhookUrl);
+  if (!check.ok) {
+    logger.warn("Slack notification blocked by SSRF guard", { reason: check.reason });
+    return;
+  }
   try {
     await fetch(webhookUrl, {
       method: "POST",

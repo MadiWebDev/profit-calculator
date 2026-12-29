@@ -2,8 +2,16 @@
  * GET  /api/settings/notifications — load team notification preferences
  * PATCH /api/settings/notifications — save team notification preferences
  *
- * Preferences live on Team.notifPrefs (added to schema below via $set).
+ * Preferences live on Team.notifPrefs. notifPrefs is not declared in
+ * the Team schema, so writes go through the native collection
+ * (Mongoose strict mode would strip the unknown paths from a $set).
  * Slack webhook URL is stored AES-encrypted using the same encryption key.
+ *
+ * Plan gate: alerts.slack (Growth/Pro; trials on Growth limits pass)
+ * is checked when Slack is newly enabled or a new webhook is set.
+ * Re-saving unchanged Slack values, disabling Slack, clearing the
+ * webhook, and email-only preference changes stay ungated so a
+ * downgraded team can still manage/clean up its settings.
  */
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-helpers";
@@ -12,6 +20,7 @@ import TeamModel from "@/models/Team";
 import { logAudit } from "@/lib/audit";
 import { encrypt, decrypt } from "@/lib/encryption";
 import mongoose from "mongoose";
+import { checkEntitlement } from "@/lib/entitlements";
 import { z } from "zod";
 
 const PrefsSchema = z.object({
@@ -67,6 +76,23 @@ export async function PATCH(req: Request) {
 
   const { slackWebhookUrl, ...boolPrefs } = parsed.data;
 
+  await connectDB();
+  const current = await TeamModel.findById(session.teamId).select("notifPrefs").lean();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rawCurrent = (current as any)?.notifPrefs ?? {};
+  let currentWebhook = "";
+  if (rawCurrent.slackWebhookUrlEncrypted) {
+    try { currentWebhook = decrypt(rawCurrent.slackWebhookUrlEncrypted); } catch { /* ignore */ }
+  }
+  const enablingSlack =
+    (boolPrefs.slack_goal_behind === true && rawCurrent.slack_goal_behind !== true) ||
+    (boolPrefs.slack_margin_drop === true && rawCurrent.slack_margin_drop !== true) ||
+    (!!slackWebhookUrl && slackWebhookUrl !== currentWebhook);
+  if (enablingSlack) {
+    const ent = await checkEntitlement(session.teamId, "alerts.slack");
+    if ("response" in ent) return ent.response;
+  }
+
   // Build the update — encrypt webhook URL if provided
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const update: Record<string, any> = {};
@@ -78,8 +104,12 @@ export async function PATCH(req: Request) {
       slackWebhookUrl ? encrypt(slackWebhookUrl) : "";
   }
 
-  await connectDB();
-  await TeamModel.findByIdAndUpdate(session.teamId, { $set: update });
+  if (Object.keys(update).length > 0) {
+    await TeamModel.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(session.teamId) },
+      { $set: update }
+    );
+  }
 
   await logAudit({
     teamId:       new mongoose.Types.ObjectId(session.teamId),

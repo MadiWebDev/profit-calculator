@@ -19,6 +19,7 @@ import {
 } from "@/lib/report-currency";
 import { sendScheduledReportEmail } from "@/lib/email";
 import { logger } from "@/lib/logger";
+import { getEffectivePlan } from "@/lib/entitlements";
 
 export async function GET(req: Request) {
   const authRes = verifyCronAuth(req);
@@ -71,6 +72,22 @@ export async function GET(req: Request) {
       continue;
     }
     if (r.channel === "email" || r.channel === "both") {
+      // Plan re-check at delivery: a report scheduled as PDF on a paid
+      // plan must not keep sending PDFs after a downgrade/trial-end.
+      // Fall back to CSV (the numbers still arrive) and log it, rather
+      // than silently dropping the report.
+      let format: "pdf" | "csv" = r.format === "pdf" ? "pdf" : "csv";
+      if (format === "pdf") {
+        const effective = await getEffectivePlan(r.teamId.toString());
+        if (!effective.limits.pdfReports) {
+          logger.warn("scheduled-report: PDF not on team's plan — sending CSV instead", {
+            reportId: r._id.toString(),
+            name: r.name,
+            plan: effective.plan,
+          });
+          format = "csv";
+        }
+      }
       try {
         await sendScheduledReportEmail(
           r.recipient,
@@ -79,7 +96,7 @@ export async function GET(req: Request) {
             revenue: totals.revenue, netProfit: totals.netProfit, netMargin: totals.netMargin,
             orderCount: totals.orderCount, aov: totals.aov,
           },
-          r.format === "pdf" ? "pdf" : "csv",
+          format,
         );
         sent += 1;
         delivered = true;

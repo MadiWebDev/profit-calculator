@@ -16,7 +16,7 @@ import { recordSecurityEvent } from "@/lib/security-events";
  * team-scoped data only — never another tenant's.
  */
 export async function GET(req: Request) {
-  const result = await requireAuth(req);
+  const result = await requireAuth(req, { requireSubscription: false }); // own-data export always available, incl. archived accounts
   if (result instanceof NextResponse) return result;
   const { session } = result;
   const stepUp = await requireStepUpIf2fa(req, session.userId, "data-export");

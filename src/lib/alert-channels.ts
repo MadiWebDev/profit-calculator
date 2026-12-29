@@ -9,9 +9,17 @@
  * returned, never thrown into a job.
  */
 import { validateOutboundUrl } from "@/lib/ssrf";
+import { getEffectivePlan } from "@/lib/entitlements";
+import { logger } from "@/lib/logger";
 
 export interface AlertChannelConfig {
   type: "slack" | "telegram" | "discord" | "whatsapp";
+  /**
+   * Owning team — REQUIRED for Slack: the alerts.slack plan gate is
+   * checked at send time, and a Slack send without a team cannot be
+   * plan-checked, so it is refused rather than sent ungated.
+   */
+  teamId?: string;
   webhookUrl?: string; // Slack/Discord
   botToken?: string; // Telegram (never logged)
   chatId?: string; // Telegram
@@ -34,6 +42,17 @@ export function formatAlert(title: string, body: string): string {
 
 export async function sendAlert(cfg: AlertChannelConfig, title: string, body: string): Promise<{ ok: boolean; error?: string }> {
   const text = formatAlert(title, body);
+  if (cfg.type === "slack") {
+    if (!cfg.teamId) return { ok: false, error: "slack: teamId required for plan check" };
+    const effective = await getEffectivePlan(cfg.teamId);
+    if (!effective.limits.slackAlerts) {
+      logger.info("alert-channels: Slack skipped — not on team's plan", {
+        teamId: cfg.teamId,
+        plan: effective.plan,
+      });
+      return { ok: false, error: "slack alerts not available on this plan" };
+    }
+  }
   if (inQuietHours(cfg) && !cfg.digestMode) return { ok: true, error: "quiet hours — suppressed" };
   try {
     if (cfg.type === "slack" || cfg.type === "discord") {

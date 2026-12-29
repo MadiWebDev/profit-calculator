@@ -42,9 +42,6 @@ export async function POST(req: Request) {
   if ("response" in parsed) return parsed.response;
   const { email, role, resend } = parsed.data;
 
-  const ent = await checkEntitlement(session.teamId, "team.invite");
-  if ("response" in ent) return ent.response;
-
   await connectDB();
   const team = await TeamModel.findById(toObjectId(session.teamId));
   if (!team) return fail("Team not found", 404, "TEAM_NOT_FOUND");
@@ -72,6 +69,20 @@ export async function POST(req: Request) {
   if (!resend && pendingIdx !== -1) {
     return fail("An invite is already pending for this email — use resend", 409, "INVITE_PENDING");
   }
+
+  // Plan limit. A resend of a still-valid pending invite reuses the
+  // seat that invite already reserves in usage, so it must not be
+  // counted again (count 0 — but a team downgraded below its current
+  // seat count is still blocked). Resending an EXPIRED invite takes a
+  // seat back (expired invites are not counted), so it counts 1,
+  // exactly like a fresh invite.
+  const pending = pendingIdx !== -1 ? team.members[pendingIdx] : null;
+  const pendingStillCounts =
+    !!pending && (!pending.inviteExpires || new Date(pending.inviteExpires) > new Date());
+  const ent = await checkEntitlement(session.teamId, "team.invite", {
+    count: resend && pendingStillCounts ? 0 : 1,
+  });
+  if ("response" in ent) return ent.response;
 
   const rawToken = randomBytes(32).toString("hex");
   const invite = {

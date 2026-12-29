@@ -50,7 +50,7 @@ export default function ScheduledReportsPage() {
     <div className="space-y-6 max-w-4xl">
       <div>
         <h1 className="text-2xl font-bold">Scheduled Reports &amp; Weekly Digest</h1>
-        <p className="text-sm text-[var(--color-muted-foreground)]">Schedule PDF/CSV reports and the weekly digest by email or WhatsApp. Reports contain period summaries only, never order-level customer data.</p>
+        <p className="text-sm text-[var(--color-muted-foreground)]">Schedule reports and the weekly digest by email. CSV is available on every plan; scheduled PDF reports are on Growth and Pro. Reports contain period summaries only, never order-level customer data.</p>
       </div>
       <Card><CardHeader><CardTitle>Schedule a report</CardTitle></CardHeader><CardContent>
         <form onSubmit={submit}>
@@ -59,8 +59,8 @@ export default function ScheduledReportsPage() {
           <div className="space-y-1"><Label htmlFor="sr-report">Report</Label><select id="sr-report" value={form.report} onChange={(e) => setForm({ ...form, report: e.target.value })} className="flex h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm"><option value="profit_summary">Profit summary</option><option value="revenue_by_date">Revenue by date</option><option value="countries">Country analysis</option></select></div>
           <div className="space-y-1"><Label htmlFor="sr-format">Format</Label><select id="sr-format" value={form.format} onChange={(e) => setForm({ ...form, format: e.target.value })} className="flex h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm"><option value="csv">CSV</option><option value="pdf">PDF</option></select></div>
           <div className="space-y-1"><Label htmlFor="sr-freq">Frequency</Label><select id="sr-freq" value={form.frequency} onChange={(e) => setForm({ ...form, frequency: e.target.value })} className="flex h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm"><option value="weekly">Weekly (Monday)</option><option value="monthly">Monthly (1st)</option></select></div>
-          <div className="space-y-1"><Label htmlFor="sr-channel">Channel</Label><select id="sr-channel" value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })} className="flex h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm"><option value="email">Email</option><option value="whatsapp">WhatsApp</option><option value="both">Both</option></select></div>
-          <div className="space-y-1"><Label htmlFor="sr-recipient">Recipient (email or phone)</Label><Input id="sr-recipient" required value={form.recipient} onChange={(e) => setForm({ ...form, recipient: e.target.value })} /></div>
+          <div className="space-y-1"><Label htmlFor="sr-channel">Channel</Label><select id="sr-channel" value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })} className="flex h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm"><option value="email">Email</option></select></div>
+          <div className="space-y-1"><Label htmlFor="sr-recipient">Recipient email</Label><Input id="sr-recipient" required value={form.recipient} onChange={(e) => setForm({ ...form, recipient: e.target.value })} /></div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.isDigest} onChange={(e) => setForm({ ...form, isDigest: e.target.checked })} /> This is the weekly digest</label>
           <div className="sm:col-span-2"><Button type="submit" loading={submitAction.loading} loadingText="Scheduling…">Schedule</Button>{msg && <p className="text-sm text-[var(--color-muted-foreground)] mt-2">{msg}</p>}</div>
           </fieldset>
