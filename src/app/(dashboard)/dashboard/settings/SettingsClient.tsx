@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -33,18 +34,19 @@ import { usePaddlePricing } from "@/hooks/usePaddlePricing";
 import { useAsyncAction } from "@/hooks/use-async-action";
 import { CURRENCIES as ALL_CURRENCIES, useCurrency } from "@/components/dashboard/CurrencyContext";
 import { platformIcon, platformLabel } from "@/lib/store-platforms";
+import { planFeatureStrings, planDisplayName } from "@/lib/plan-copy";
+import { PLAN_LIMITS, PLAN_ORDER, type PlanId } from "@/lib/plans";
+import {
+  PlanLimitNotice,
+  planLimitFromErrorKey,
+  readPlanLimit,
+  type PlanLimitInfo,
+} from "@/lib/plan-limit-client";
 
 // ── Static data ───────────────────────────────────────────────────────────────
 // TIERS is NOT loaded at module level — getTiers() reads env vars and would
 // throw during module evaluation if price IDs are missing. It's called lazily
 // inside the component via useMemo instead.
-
-const PLAN_FEATURES: Record<string, string[]> = {
-  free:    ["50 orders/month", "1 store", "CSV import"],
-  starter: ["100 orders/month", "1 store", "1 ad platform", "No team members"],
-  growth:  ["1,000 orders/month", "2 stores", "3 ad platforms", "AI insights (weekly)", "PDF reports", "1 team member"],
-  pro:     ["Unlimited orders", "Unlimited stores", "All ad platforms", "Real-time AI insights", "API access", "5 team members"],
-};
 
 // Interval toggle config — mirrors PricingClient exactly
 const INTERVALS: { iv: PricingInterval; label: string; saving: string | null }[] = [
@@ -63,6 +65,7 @@ interface AdAccountRow {
   accountName: string;
   currency:    string;
   syncStatus:  string;
+  syncError?:  string;
   lastSyncAt?: string;
 }
 
@@ -73,10 +76,11 @@ interface SettingsData {
     currentPeriodEnd?: string; cancelAtPeriodEnd: boolean;
     amount: number; currency: string; trialEndsAt?: string;
     hasPaddleSubscription?: boolean;
+    scheduledChangeAction?: string; scheduledChangeAt?: string;
   } | null;
   stores: {
     id: string; name: string; platform: string;
-    syncStatus: string; lastSyncAt?: string; ordersCount: number; domain?: string;
+    syncStatus: string; syncError?: string; lastSyncAt?: string; ordersCount: number; domain?: string;
   }[];
   adAccounts: AdAccountRow[];
   user: { name: string; email: string; image?: string; phone?: string; displayCurrency?: string | null; timezone?: string | null; onboardingCompleted?: boolean };
@@ -133,12 +137,20 @@ function Toggle({ checked, onChange, disabled }: {
 export function SettingsClient({
   data,
   userPlan,
+  accountStatus,
   userEmail,
   teamId,
   paddleCustomerId,
 }: {
   data: SettingsData;
+  /** Effective/display plan from getAccountStatus (Free once paid access ended). */
   userPlan: string;
+  accountStatus?: {
+    status: string;
+    graceEndsAt: string | null;
+    scheduledCancelAt: string | null;
+    previousPlan: string | null;
+  };
   userEmail?: string;
   teamId?: string;
   paddleCustomerId?: string;
@@ -158,11 +170,21 @@ export function SettingsClient({
   // ── Global feedback ───────────────────────────────────────────────────────
   const [error,   setError]   = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  // Plan-limit (402) feedback is persistent — it carries the upgrade
+  // action, so it never auto-expires like the transient banners.
+  const [planLimit, setPlanLimit] = useState<PlanLimitInfo | null>(null);
 
   const setFeedback = (type: "ok" | "err", msg: string) => {
+    setPlanLimit(null);
     if (type === "ok") { setSuccess(msg); setError(null); }
     else               { setError(msg);   setSuccess(null); }
     setTimeout(() => { setSuccess(null); setError(null); }, 5000);
+  };
+
+  const setPlanFeedback = (info: PlanLimitInfo) => {
+    setError(null);
+    setSuccess(null);
+    setPlanLimit(info);
   };
 
   // ── ?tab= query param ─────────────────────────────────────────────────────
@@ -207,7 +229,14 @@ export function SettingsClient({
     const err = searchParams.get("error");
     if (err) {
       setTab("ad-accounts");
-      setFeedback("err", `Connection error: ${err.replace(/_/g, " ")}`);
+      const planInfo = planLimitFromErrorKey(err);
+      if (planInfo) {
+        // Ad-connect plan errors stay until acted on, with the
+        // upgrade link — not a 5-second toast.
+        setPlanFeedback(planInfo);
+      } else {
+        setFeedback("err", `Connection error: ${err.replace(/_/g, " ")}`);
+      }
       const url = new URL(window.location.href);
       url.searchParams.delete("error");
       window.history.replaceState({}, "", url.toString());
@@ -240,12 +269,17 @@ export function SettingsClient({
     cancelAtPeriodEnd?: boolean;
     currentPeriodEnd?: string;
     status?: string;
+    scheduledChangeAction?: string;
+    scheduledChangeAt?: string;
   } | null>(null);
   const [portalLoading,  setPortalLoading]  = useState(false);
 
   // Lazy — avoids module-level getTiers() which runs before client env vars are inlined
   const tiers = useMemo(() => getTiers(), []);
-  const currentPlan = data.subscription?.plan || data.team?.plan || userPlan || "free";
+  // Effective/display plan (server-resolved): an ex-Pro/Growth account
+  // whose paid access ended is Free here, so upgrade cards show and it
+  // can resubscribe — never the raw subscription plan.
+  const currentPlan = userPlan || "free";
 
   const {
     pricesLoaded,
@@ -270,6 +304,64 @@ export function SettingsClient({
 
   // ── Store state ───────────────────────────────────────────────────────────
   const [storeSyncActive, updateStoreSyncActive] = useState<string | null>(null);
+
+  // Effective usage/limits — drives the Add Store cap prompt and the
+  // Slack entitlement (trial = Growth limits even though plan is Free).
+  const [usageInfo, setUsageInfo] = useState<{
+    storesUsed: number;
+    storesLimit: number;
+    slackAlerts: boolean;
+  } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/usage")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (cancelled || !j) return;
+        const storesMeter = (j.meters ?? []).find(
+          (m: { key: string }) => m.key === "stores"
+        );
+        setUsageInfo({
+          storesUsed: storesMeter?.used ?? j.usage?.stores ?? 0,
+          storesLimit: storesMeter?.limit ?? j.limits?.stores ?? -1,
+          slackAlerts: Boolean(j.limits?.slackAlerts),
+        });
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+
+  // At the store cap, Add Store shows the upgrade prompt instead of
+  // sending the user into an OAuth flow that will 402 at the end.
+  const handleAddStore = () => {
+    if (
+      usageInfo &&
+      usageInfo.storesLimit >= 0 &&
+      usageInfo.storesUsed >= usageInfo.storesLimit
+    ) {
+      const needed = usageInfo.storesUsed + 1;
+      const upgradeTo =
+        PLAN_ORDER.find((plan) => {
+          const limit = PLAN_LIMITS[plan].stores;
+          return limit === -1 || limit >= needed;
+        }) ?? null;
+      setPlanFeedback({
+        message: `You've reached your plan's limit of ${usageInfo.storesLimit} connected store${usageInfo.storesLimit === 1 ? "" : "s"} (${usageInfo.storesUsed} used). Upgrade or disconnect a store first.`,
+        upgradeTo,
+        upgradeLabel: upgradeTo ? `Upgrade to ${planDisplayName(upgradeTo)}` : "Upgrade",
+        upgradeUrl: "/dashboard/settings?tab=billing",
+        action: "stores.connect",
+        limit: usageInfo.storesLimit,
+        used: usageInfo.storesUsed,
+        plan: null,
+        planSource: null,
+      });
+      setTab("stores");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    router.push("/onboarding");
+  };
 
   // ── Profile state ─────────────────────────────────────────────────────────
   const [displayName,   setDisplayName]   = useState(data.user.name);
@@ -445,13 +537,17 @@ export function SettingsClient({
         // canceled, or no paid subscription found) — show that, not a
         // generic line.
         setFeedback("ok", j.message ?? "Subscription cancelled. Access continues until period end.");
+        const scheduled = (j.cancelAtPeriodEnd ?? effectiveFrom !== "immediately") as boolean;
         setCancelOverride({
-          cancelAtPeriodEnd:
-            j.cancelAtPeriodEnd ?? effectiveFrom !== "immediately",
+          cancelAtPeriodEnd: scheduled,
           currentPeriodEnd: j.currentPeriodEnd ?? undefined,
           status:
             j.status ??
             (effectiveFrom === "immediately" ? "cancelled" : undefined),
+          // Keep the scheduled-change fields in step so an immediate
+          // end doesn't still read as "cancellation scheduled".
+          scheduledChangeAction: scheduled ? "cancel" : "",
+          scheduledChangeAt: scheduled ? (j.currentPeriodEnd ?? undefined) : undefined,
         });
         setCancelDialogOpen(false);
         setEndNowDialogOpen(false);
@@ -485,8 +581,20 @@ export function SettingsClient({
 
   const syncStore = async (storeId: string) => {
     updateStoreSyncActive(storeId);
-    try { await fetch(`/api/stores/${storeId}/sync`, { method: "POST" }); router.refresh(); }
-    finally { updateStoreSyncActive(null); }
+    try {
+      const res = await fetch(`/api/stores/${storeId}/sync`, { method: "POST" });
+      const planInfo = await readPlanLimit(res);
+      if (planInfo) { setPlanFeedback(planInfo); return; }
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        setFeedback("err", j.error ?? "Store sync could not be started.");
+        return;
+      }
+      setFeedback("ok", "Store sync started.");
+      router.refresh();
+    } catch {
+      setFeedback("err", "Store sync could not be started. Check your connection and try again.");
+    } finally { updateStoreSyncActive(null); }
   };
 
   const [disconnectingStoreId, setDisconnectingStoreId] = useState<string | null>(null);
@@ -518,9 +626,16 @@ export function SettingsClient({
     setConnectingPlatform(platform); setError(null);
     try {
       const res = await fetch(`/api/ad-accounts/${platform}/auth`, { method: "POST" });
-      const j   = await res.json();
-      if (j.oauthUrl) { window.location.href = j.oauthUrl; }
-      else { setFeedback("err", j.message ?? `${label} OAuth not configured.`); setConnectingPlatform(null); }
+      const planInfo = await readPlanLimit(res);
+      if (planInfo) {
+        // Persistent: the user needs the upgrade action, not a toast.
+        setPlanFeedback(planInfo);
+        setConnectingPlatform(null);
+        return;
+      }
+      const j   = await res.json().catch(() => ({}));
+      if (res.ok && j.oauthUrl) { window.location.href = j.oauthUrl; }
+      else { setFeedback("err", j.error ?? j.message ?? `${label} OAuth not configured.`); setConnectingPlatform(null); }
     } catch {
       setFeedback("err", `Failed to initiate ${label} connection.`);
       setConnectingPlatform(null);
@@ -533,12 +648,22 @@ export function SettingsClient({
   const syncAdAccount = async (adAccountId: string) => {
     updateAdSyncActive(adAccountId);
     try {
-      await fetch("/api/ad-accounts/sync", {
+      const res = await fetch("/api/ad-accounts/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ adAccountId }),
       });
+      const planInfo = await readPlanLimit(res);
+      if (planInfo) { setPlanFeedback(planInfo); return; }
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        setFeedback("err", j.error ?? "Ad account sync could not be started.");
+        return;
+      }
+      setFeedback("ok", "Ad account sync started.");
       router.refresh();
+    } catch {
+      setFeedback("err", "Ad account sync could not be started. Check your connection and try again.");
     } finally { updateAdSyncActive(null); }
   };
 
@@ -574,8 +699,13 @@ export function SettingsClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ webhookUrl: slackWebhook }),
       });
-      if (res.ok) setFeedback("ok", "Slack test message sent!");
-      else setFeedback("err", "Failed to send Slack test.");
+      const planInfo = await readPlanLimit(res);
+      if (planInfo) setPlanFeedback(planInfo);
+      else if (res.ok) setFeedback("ok", "Slack test message sent!");
+      else {
+        const j = await res.json().catch(() => ({}));
+        setFeedback("err", j.error ?? "Failed to send Slack test.");
+      }
     } finally { setTestingSlack(false); }
   };
 
@@ -585,24 +715,55 @@ export function SettingsClient({
     ? { ...data.subscription, ...(cancelOverride ?? {}) }
     : data.subscription;
   const isTrialing = sub?.status === "trialing";
+  // Scheduled cancellation: effective date is the scheduled change
+  // date when present, else the period end. Once that date has
+  // passed the plan has ended even if the status never flipped
+  // (missed webhook) — present Free, not the ended plan.
+  const scheduledEnd = sub?.scheduledChangeAt ?? sub?.currentPeriodEnd;
+  const scheduledCancel = Boolean(
+    sub && (sub.cancelAtPeriodEnd || sub.scheduledChangeAction === "cancel")
+  );
+  const scheduledPassed = Boolean(
+    scheduledCancel && scheduledEnd && new Date(scheduledEnd).getTime() <= Date.now()
+  );
+  const scheduledFuture = scheduledCancel && !scheduledPassed;
+  // Past due beyond grace: server status is authoritative — payment
+  // failed, paid access ended, account is on Free.
+  const pastDueEnded = accountStatus?.status === "past_due_ended";
+  const pastDueGrace = accountStatus?.status === "past_due";
   // Cancellation effective (immediate, or scheduled date passed): the
   // paid plan no longer applies — present Free as the current plan,
   // not the ended plan's features as if they were still entitlements.
-  const planEnded = sub?.status === "cancelled" && !sub?.cancelAtPeriodEnd;
-  const displayPlan = planEnded ? "free" : sub?.plan;
+  const planEnded =
+    pastDueEnded ||
+    scheduledPassed ||
+    (sub?.status === "cancelled" && !scheduledFuture);
+  // Display plan = effective plan, with the just-cancelled override
+  // applied immediately (prop still holds the pre-cancel plan until
+  // the server refresh lands).
+  const displayPlan = planEnded ? "free" : currentPlan;
+  const previousPlanName = accountStatus?.previousPlan
+    ? planDisplayName(accountStatus.previousPlan as PlanId)
+    : sub?.plan
+      ? planDisplayName(sub.plan as PlanId)
+      : null;
   // Human label for the status badge — never show the raw enum
   // (e.g. "Past_due"). A scheduled cancellation outranks the
   // underlying Paddle status.
-  const statusLabel = sub?.cancelAtPeriodEnd
-    ? "Cancellation scheduled"
-    : ({
-        active:    "Active",
-        trialing:  "Trial",
-        past_due:  "Past due",
-        cancelled: "Cancelled",
-        paused:    "Paused",
-      } as Record<string, string>)[sub?.status ?? ""] ??
-      (sub?.status ?? "").replace(/_/g, " ");
+  const statusLabel = pastDueEnded
+    ? "Payment failed — ended"
+    : planEnded
+      ? "Ended"
+      : scheduledFuture
+        ? "Cancellation scheduled"
+        : ({
+          active:    "Active",
+          trialing:  "Trial",
+          past_due:  "Past due",
+          cancelled: "Cancelled",
+          paused:    "Paused",
+        } as Record<string, string>)[sub?.status ?? ""] ??
+        (sub?.status ?? "").replace(/_/g, " ");
 
   // The 7-day trial lives on the team, not on a Subscription — an
   // account that never paid has no Subscription row, so the Billing
@@ -613,6 +774,10 @@ export function SettingsClient({
     ? Math.ceil((new Date(data.team.trialEndsAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
     : 0;
   const teamTrialLive = !sub && teamTrialDaysLeft > 0;
+  // Slack follows the effective entitlement (trial/grace included),
+  // falling back to the display plan until usage loads.
+  const slackEntitled =
+    usageInfo?.slackAlerts ?? ["growth", "pro"].includes(displayPlan);
 
   const intervalLabel: Record<string, string> = {
     monthly:    "mo",
@@ -640,6 +805,9 @@ export function SettingsClient({
       </div>
 
       {/* Alert banners */}
+      {planLimit && (
+        <PlanLimitNotice info={planLimit} onDismiss={() => setPlanLimit(null)} />
+      )}
       {error && (
         <div role="alert" className="flex items-center gap-2 rounded-lg bg-red-50 dark:bg-red-950 border border-red-200 px-4 py-3 text-sm text-red-600">
           <AlertTriangle className="h-4 w-4 flex-shrink-0" />{error}
@@ -681,12 +849,12 @@ export function SettingsClient({
                   <p className="text-sm text-[var(--color-muted-foreground)]">{data.user.email}</p>
                   <div className="flex items-center gap-2 mt-1.5">
                     <Badge variant="outline" className="text-xs capitalize">{role}</Badge>
-                    <Badge variant={currentPlan === "pro" ? "default" : "outline"} className="text-xs capitalize">
-                      {currentPlan} plan
+                    <Badge variant={displayPlan === "pro" ? "default" : "outline"} className="text-xs capitalize">
+                      {displayPlan} plan
                     </Badge>
                     {teamTrialLive && (
                       <Badge variant="warning" className="text-xs">
-                        Free trial · {teamTrialDaysLeft} {teamTrialDaysLeft === 1 ? "day" : "days"} left
+                        Free trial — Growth limits · {teamTrialDaysLeft} {teamTrialDaysLeft === 1 ? "day" : "days"} left
                       </Badge>
                     )}
                   </div>
@@ -865,12 +1033,16 @@ export function SettingsClient({
                           !planEnded && sub.amount > 0
                             ? `${formatCurrency(sub.amount / 100, sub.currency)}/${intervalLabel[sub.interval] ?? "mo"}`
                             : null,
-                          sub.cancelAtPeriodEnd
-                            ? sub.currentPeriodEnd
-                              ? `Cancels ${new Date(sub.currentPeriodEnd).toLocaleDateString()}`
+                          pastDueEnded
+                            ? `Payment failed${previousPlanName ? ` — your ${previousPlanName} plan has ended` : ""}. You're now on Free; update your payment method or resubscribe below.`
+                            : pastDueGrace
+                            ? `Payment failed — ${previousPlanName ?? displayPlan} limits stay active${accountStatus?.graceEndsAt ? ` until ${new Date(accountStatus.graceEndsAt).toLocaleDateString()}` : " during the grace period"}. Update your payment method to keep them.`
+                            : scheduledFuture
+                            ? scheduledEnd
+                              ? `Cancels ${new Date(scheduledEnd).toLocaleDateString()}`
                               : "Cancellation scheduled"
-                            : sub.status === "cancelled"
-                            ? `${sub.plan.charAt(0).toUpperCase()}${sub.plan.slice(1)} subscription ended`
+                            : planEnded
+                            ? `${previousPlanName ?? "Paid"} subscription ended`
                             : isTrialing
                             ? sub.trialEndsAt
                               ? `Trial ends ${new Date(sub.trialEndsAt).toLocaleDateString()}`
@@ -884,7 +1056,7 @@ export function SettingsClient({
                       </p>
                     </div>
                     <Badge
-                      variant={sub.cancelAtPeriodEnd ? "warning" : sub.status === "active" ? "success" : sub.status === "trialing" || sub.status === "past_due" ? "warning" : "outline"}
+                      variant={pastDueEnded ? "destructive" : scheduledFuture || pastDueGrace ? "warning" : sub.status === "active" && !planEnded ? "success" : sub.status === "trialing" || sub.status === "past_due" ? "warning" : "outline"}
                       className="capitalize text-xs self-start sm:self-center flex-shrink-0"
                     >
                       {statusLabel}
@@ -892,7 +1064,7 @@ export function SettingsClient({
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                    {(PLAN_FEATURES[displayPlan ?? "free"] ?? []).map((f) => (
+                    {planFeatureStrings((displayPlan ?? "free") as PlanId).map((f) => (
                       <div key={f} className="flex items-center gap-2 text-sm text-[var(--color-muted-foreground)]">
                         <CheckCircle2 className="h-3.5 w-3.5 text-green-500 flex-shrink-0" />{f}
                       </div>
@@ -900,13 +1072,13 @@ export function SettingsClient({
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 pt-2 border-t border-[var(--color-border)]">
-                    {sub.plan !== "pro" && !sub.cancelAtPeriodEnd && (
+                    {displayPlan !== "pro" && (
                       <Button
                         size="sm" className="w-full sm:w-auto gap-2"
                         onClick={() => setTab("billing")}
                         disabled={anyOpening}
                       >
-                        <Zap className="h-3.5 w-3.5" /> Upgrade
+                        <Zap className="h-3.5 w-3.5" /> {planEnded ? "Resubscribe" : "Upgrade"}
                       </Button>
                     )}
                     <Button
@@ -916,7 +1088,7 @@ export function SettingsClient({
                       <ExternalLink className="h-3.5 w-3.5" />
                       Billing Portal
                     </Button>
-                    {!sub.cancelAtPeriodEnd && sub.status !== "cancelled" && (
+                    {!scheduledCancel && sub.status !== "cancelled" && !planEnded && (
                       <Button
                         variant="outline" size="sm" onClick={() => { setCancelTiming("next_billing_period"); setCancelDialogOpen(true); }} loading={cancelling} loadingText="Cancelling…"
                         className="w-full sm:w-auto text-red-500 border-red-200 hover:bg-red-50 dark:hover:bg-red-950 gap-2"
@@ -924,18 +1096,23 @@ export function SettingsClient({
                         Cancel Subscription
                       </Button>
                     )}
-                    {sub.status === "cancelled" && (
+                    {planEnded && !pastDueEnded && (
                       <p className="text-xs text-[var(--color-muted-foreground)]">
                         This subscription has ended. No further charges will be made.
                       </p>
                     )}
-                    {sub.hasPaddleSubscription === false && sub.status !== "cancelled" && !sub.cancelAtPeriodEnd && (
+                    {pastDueEnded && (
+                      <p className="text-xs text-[var(--color-muted-foreground)]">
+                        Update your payment method in the billing portal, or resubscribe below to restore paid limits.
+                      </p>
+                    )}
+                    {sub.hasPaddleSubscription === false && sub.status !== "cancelled" && !scheduledCancel && !planEnded && (
                       <p className="w-full text-xs text-[var(--color-muted-foreground)]">
                         No paid Paddle subscription is linked to this plan record. Cancelling
                         ends the plan here and confirms with Paddle that nothing will be charged.
                       </p>
                     )}
-                    {sub.cancelAtPeriodEnd && sub.status !== "cancelled" && (
+                    {scheduledFuture && sub.status !== "cancelled" && (
                       <Button
                         variant="outline" size="sm" onClick={() => setEndNowDialogOpen(true)} loading={cancelling} loadingText="Cancelling…"
                         className="w-full sm:w-auto text-red-500 border-red-200 hover:bg-red-50 dark:hover:bg-red-950 gap-2"
@@ -943,10 +1120,10 @@ export function SettingsClient({
                         End now instead
                       </Button>
                     )}
-                    {sub.cancelAtPeriodEnd && (
+                    {scheduledFuture && (
                       <p className="text-xs text-[var(--color-muted-foreground)]">
                         Your plan was cancelled. Access ends{" "}
-                        {sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toLocaleDateString() : ""}.{" "}
+                        {scheduledEnd ? new Date(scheduledEnd).toLocaleDateString() : ""}, then you move to the Free plan.{" "}
                         <button
                           className="text-[var(--color-primary)] hover:underline"
                           onClick={openPortal} disabled={portalLoading}
@@ -958,16 +1135,29 @@ export function SettingsClient({
                   </div>
                 </div>
               ) : (
-                <div className="flex items-start gap-2 p-3 rounded-lg bg-yellow-50 dark:bg-yellow-950 border border-yellow-200 text-sm text-yellow-700 dark:text-yellow-300">
-                  <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                  <div>
-                    <p>You&apos;re on the Free plan with limited features.</p>
-                    {teamTrialLive && (
-                      <p className="mt-1">
-                        Free trial ends {data.team?.trialEndsAt ? new Date(data.team.trialEndsAt).toLocaleDateString() : ""} —{" "}
-                        {teamTrialDaysLeft} {teamTrialDaysLeft === 1 ? "day" : "days"} left.
+                <div className="space-y-4">
+                  <div className="flex items-start gap-2 p-3 rounded-lg bg-yellow-50 dark:bg-yellow-950 border border-yellow-200 text-sm text-yellow-700 dark:text-yellow-300">
+                    <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p>
+                        {teamTrialLive
+                          ? "You're on the Free plan — free trial with Growth limits."
+                          : "You're on the Free plan."}
                       </p>
-                    )}
+                      {teamTrialLive && (
+                        <p className="mt-1">
+                          Free trial — Growth limits until {data.team?.trialEndsAt ? new Date(data.team.trialEndsAt).toLocaleDateString() : ""} —{" "}
+                          {teamTrialDaysLeft} {teamTrialDaysLeft === 1 ? "day" : "days"} left. After that, Free limits apply.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {planFeatureStrings(teamTrialLive ? "growth" : "free").map((f) => (
+                      <div key={f} className="flex items-center gap-2 text-sm text-[var(--color-muted-foreground)]">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-green-500 flex-shrink-0" />{f}
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -975,11 +1165,11 @@ export function SettingsClient({
           </Card>
 
           {/* ── Upgrade plan cards — exact PricingClient layout ───────────── */}
-          {currentPlan !== "pro" && (
+          {displayPlan !== "pro" && (
             <Card>
               <CardHeader className="pb-3">
                 <div className="flex flex-col gap-3">
-                  <CardTitle className="text-base">Upgrade Your Plan</CardTitle>
+                  <CardTitle className="text-base">{planEnded ? "Resubscribe" : "Upgrade Your Plan"}</CardTitle>
 
                   {/* 4-option interval selector — matches PricingClient exactly */}
                   <div
@@ -1019,7 +1209,7 @@ export function SettingsClient({
               <CardContent>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {tiers.map((tier) => {
-                    const isCurrentPlan  = currentPlan === tier.id;
+                    const isCurrentPlan  = displayPlan === tier.id;
                     const isHighlighted  = !!tier.highlighted;
                     const isOpening      = openingTier === tier.id;
                     const displayPrice   = getDisplayPrice(tier.id, upgradeInterval);
@@ -1129,7 +1319,7 @@ export function SettingsClient({
                 <CardTitle className="text-base flex items-center gap-2">
                   <Store className="h-4 w-4" /> Connected Stores
                 </CardTitle>
-                <Button size="sm" variant="outline" className="gap-1.5" onClick={() => router.push("/onboarding")}>
+                <Button size="sm" variant="outline" className="gap-1.5" onClick={handleAddStore}>
                   <Plus className="h-3.5 w-3.5" /> Add Store
                 </Button>
               </div>
@@ -1144,7 +1334,7 @@ export function SettingsClient({
                       Connect a store to start syncing orders.
                     </p>
                   </div>
-                  <Button size="sm" onClick={() => router.push("/onboarding")} className="gap-2">
+                  <Button size="sm" onClick={handleAddStore} className="gap-2">
                     <Plus className="h-3.5 w-3.5" /> Connect a Store
                   </Button>
                 </div>
@@ -1167,16 +1357,31 @@ export function SettingsClient({
                           <p className="text-xs text-[var(--color-muted-foreground)]">
                             {store.lastSyncAt ? `Last synced ${new Date(store.lastSyncAt).toLocaleDateString()}` : "Never synced"}
                           </p>
+                          {store.syncStatus === "paused_plan" ? (
+                            <p className="text-xs text-amber-600 dark:text-amber-400">
+                              Sync paused — over your plan&apos;s connected-store limit.{" "}
+                              <Link href="/dashboard/settings?tab=billing" className="font-semibold underline" onClick={() => setTab("billing")}>
+                                Upgrade
+                              </Link>{" "}
+                              or disconnect an earlier store to resume.
+                            </p>
+                          ) : store.syncError ? (
+                            <p className="text-xs text-red-600 dark:text-red-400">
+                              Sync error: {store.syncError}
+                            </p>
+                          ) : null}
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
                         <Badge
-                          variant={store.syncStatus === "idle" ? "success" : store.syncStatus === "syncing" ? "outline" : store.syncStatus === "error" ? "destructive" : "outline"}
+                          variant={store.syncStatus === "idle" ? "success" : store.syncStatus === "paused_plan" ? "warning" : store.syncStatus === "syncing" ? "outline" : store.syncStatus === "error" ? "destructive" : "outline"}
                           className="text-xs capitalize"
                         >
                           {store.syncStatus === "syncing"
                             ? <span className="flex items-center gap-1"><Spinner size="sm" className="h-2.5 w-2.5" label="" /> Syncing</span>
-                            : store.syncStatus}
+                            : store.syncStatus === "paused_plan"
+                              ? "Paused — plan limit"
+                              : store.syncStatus.replace(/_/g, " ")}
                         </Badge>
                         <Button
                           variant="ghost" size="sm" className="h-8 w-8 p-0"
@@ -1254,6 +1459,11 @@ export function SettingsClient({
                           <p className="text-xs text-[var(--color-muted-foreground)]">
                             {acc.lastSyncAt ? `Last synced ${new Date(acc.lastSyncAt).toLocaleDateString()}` : "Never synced"}
                           </p>
+                          {acc.syncError && (
+                            <p className="text-xs text-red-600 dark:text-red-400">
+                              Sync error: {acc.syncError}
+                            </p>
+                          )}
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
@@ -1263,7 +1473,7 @@ export function SettingsClient({
                         >
                           {acc.syncStatus === "syncing"
                             ? <span className="flex items-center gap-1"><Spinner size="sm" className="h-2.5 w-2.5" label="" /> Syncing</span>
-                            : acc.syncStatus}
+                            : acc.syncStatus.replace(/_/g, " ")}
                         </Badge>
                         <Button
                           variant="ghost" size="sm" className="h-8 w-8 p-0"
@@ -1339,6 +1549,11 @@ export function SettingsClient({
                             <p className="text-xs text-[var(--color-muted-foreground)]">
                               {acc.lastSyncAt ? `Last synced ${new Date(acc.lastSyncAt).toLocaleDateString()}` : "Never synced"}
                             </p>
+                            {acc.syncError && (
+                              <p className="text-xs text-red-600 dark:text-red-400">
+                                Sync error: {acc.syncError}
+                              </p>
+                            )}
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
@@ -1348,7 +1563,7 @@ export function SettingsClient({
                           >
                             {acc.syncStatus === "syncing"
                               ? <span className="flex items-center gap-1"><Spinner size="sm" className="h-2.5 w-2.5" label="" /> Syncing</span>
-                              : acc.syncStatus}
+                              : acc.syncStatus.replace(/_/g, " ")}
                           </Badge>
                           <Button
                             variant="ghost" size="sm" className="h-8 w-8 p-0"
@@ -1413,7 +1628,7 @@ export function SettingsClient({
             <CardHeader className="pb-3">
               <CardTitle className="text-base flex items-center gap-2">
                 <Bell className="h-4 w-4" /> Slack Notifications
-                {!["growth", "pro"].includes(currentPlan) && (
+                {!slackEntitled && (
                   <Badge variant="outline" className="ml-auto text-xs text-[var(--color-muted-foreground)]">
                     <Lock className="h-3 w-3 mr-1" /> Growth+
                   </Badge>
@@ -1421,7 +1636,7 @@ export function SettingsClient({
               </CardTitle>
             </CardHeader>
             <CardContent>
-              {!["growth", "pro"].includes(currentPlan) ? (
+              {!slackEntitled ? (
                 <div className="text-center py-6 space-y-2">
                   <Lock className="h-8 w-8 mx-auto text-[var(--color-border)]" />
                   <p className="text-sm text-[var(--color-muted-foreground)]">
@@ -1492,7 +1707,7 @@ export function SettingsClient({
             <CardContent>
               <p className="text-sm text-[var(--color-muted-foreground)] mb-3">
                 Generate API keys to access your data programmatically.
-                {currentPlan !== "pro" && " Requires Pro plan."}
+                {displayPlan !== "pro" && " Requires Pro plan."}
               </p>
               <Button size="sm" variant="outline" className="gap-2" onClick={() => router.push("/dashboard/settings/api-keys")}>
                 <Key className="h-3.5 w-3.5" /> Manage API Keys
