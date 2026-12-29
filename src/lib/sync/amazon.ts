@@ -57,6 +57,13 @@ import {
   type NormalizedOrderInput,
 } from "@/lib/sync/order-upsert";
 import { mapOrderStatus, type OrderStatus, type StatusMap, type SyncOptions, type SyncResult } from "@/lib/sync/types";
+import {
+  admitOrder,
+  pauseStoreIfPlanPaused,
+  pausedStoreResult,
+  planSyncOutcome,
+  resolveOrderCapTracker,
+} from "@/lib/sync/plan-guard";
 
 const DEFAULT_MAX_PAGES = 40; // 40 × 100 = 4,000 orders (or fee events) per run
 const BACKFILL_DAYS = 365;
@@ -339,6 +346,9 @@ export async function syncAmazonStore(
     isActive: true,
   });
   if (!store) throw new Error("Store not found");
+  if (await pauseStoreIfPlanPaused(storeId, teamId, "amazon")) {
+    return pausedStoreResult(storeId, !!(options.since ?? store.lastSyncAt));
+  }
   if (!isAmazonRegion(store.region) || !store.marketplaceId) {
     await StoreModel.findByIdAndUpdate(storeId, {
       syncStatus: "error",
@@ -353,7 +363,6 @@ export async function syncAmazonStore(
   const since = options.since ?? store.lastSyncAt ?? undefined;
   const incremental = !!since;
   const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
-  const orderCap = options.orderCap ?? -1;
 
   await StoreModel.findByIdAndUpdate(storeId, {
     syncStatus: "syncing",
@@ -377,16 +386,7 @@ export async function syncAmazonStore(
     const client = new AmazonClient(region, accessToken);
     const cogsByKey = await loadCogsByKey(store._id, store.teamId);
 
-    let monthlyCount = 0;
-    if (orderCap > 0) {
-      const startOfMonth = new Date();
-      startOfMonth.setDate(1);
-      startOfMonth.setHours(0, 0, 0, 0);
-      monthlyCount = await OrderModel.countDocuments({
-        teamId: store.teamId,
-        orderDate: { $gte: startOfMonth },
-      });
-    }
+    const tracker = await resolveOrderCapTracker(teamId, options);
 
     // ── Pass 1: orders ──────────────────────────────────────────────────
     const windowParams = incremental
@@ -418,18 +418,20 @@ export async function syncAmazonStore(
         result.pages = page;
         for (const order of orders) {
           try {
-            if (orderCap > 0 && monthlyCount >= orderCap) {
-              // Re-syncing an already-imported order doesn't consume cap.
-              const exists = await OrderModel.exists({
-                teamId: store.teamId,
-                storeId: store._id,
-                externalId: order.AmazonOrderId,
-              });
-              if (!exists) {
-                result.overLimit++;
-                continue;
-              }
-            }
+            // Admit before the per-order items fetch: identity, date
+            // and status are exact from the list payload (same fields
+            // mapAmazonOrder uses). Updates/cancelled always import.
+            const admitDate = new Date(
+              order.PurchaseDate ?? order.LastUpdateDate ?? Date.now()
+            );
+            const admitted = await admitOrder(tracker, {
+              teamId,
+              storeId,
+              externalId: order.AmazonOrderId,
+              orderDate: Number.isNaN(admitDate.getTime()) ? new Date() : admitDate,
+              status: mapAmazonStatus(order.OrderStatus),
+            });
+            if (!admitted) continue;
             const itemsRun = await fetchAllPages<AmazonOrderItem>(
               async (nextToken) => {
                 const itemsPage = await listAmazonOrderItemsPage(
@@ -444,7 +446,7 @@ export async function syncAmazonStore(
               },
               5
             );
-            const { created } = await upsertNormalizedOrder(
+            await upsertNormalizedOrder(
               mapAmazonOrder(order, itemsRun.items, {
                 teamId,
                 storeId: store._id.toString(),
@@ -453,7 +455,6 @@ export async function syncAmazonStore(
               })
             );
             result.synced++;
-            if (orderCap > 0 && created) monthlyCount++;
           } catch (e) {
             // Per-order isolation: one bad order never sinks the run.
             result.skipped++;
@@ -545,17 +546,22 @@ export async function syncAmazonStore(
       teamId: store.teamId,
       storeId: store._id,
     });
+    const outcome = planSyncOutcome(tracker, {
+      truncated: ordersRun.truncated,
+      note: ordersRun.truncated
+        ? `Amazon backfill truncated at ${maxPages} pages — older orders not yet imported; next sync continues the same window.`
+        : null,
+    });
+    result.overLimit = outcome.overLimit;
     await StoreModel.findByIdAndUpdate(storeId, {
-      syncStatus: "idle",
-      // Watermark = sync start; never advance past a truncated orders
-      // pass or unfetched orders would be skipped forever.
-      ...(ordersRun.truncated ? {} : { lastSyncAt: syncStart }),
+      syncStatus: outcome.syncStatus,
+      // Watermark = sync start; never advance past a truncated or
+      // cap-skipped orders pass or orders would be skipped forever.
+      ...(outcome.advanceWatermark ? { lastSyncAt: syncStart } : {}),
       ordersCount: totalOrders,
       syncPages: result.pages,
       syncSyncedCount: result.synced,
-      syncError: ordersRun.truncated
-        ? `Amazon backfill truncated at ${maxPages} pages — older orders not yet imported; next sync continues the same window.`
-        : null,
+      syncError: outcome.syncError,
     });
 
     logger.info("amazon sync complete", {

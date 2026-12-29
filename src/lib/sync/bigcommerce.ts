@@ -56,6 +56,13 @@ import {
   type BigCommerceOrderProduct,
 } from "@/lib/bigcommerce";
 import { upsertNormalizedOrder, type NormalizedOrderInput } from "@/lib/sync/order-upsert";
+import {
+  admitOrder,
+  pauseStoreIfPlanPaused,
+  pausedStoreResult,
+  planSyncOutcome,
+  resolveOrderCapTracker,
+} from "@/lib/sync/plan-guard";
 import type { OrderStatus, SyncOptions, SyncResult } from "@/lib/sync/types";
 
 export type { SyncOptions, SyncResult } from "@/lib/sync/types";
@@ -412,6 +419,9 @@ export async function syncBigCommerceStore(
     isActive: true,
   });
   if (!store) throw new Error("Store not found");
+  if (await pauseStoreIfPlanPaused(storeId, teamId, "bigcommerce")) {
+    return pausedStoreResult(storeId, !!(options.since ?? store.lastSyncAt));
+  }
 
   const accessToken = safeDecrypt(store.accessToken);
   const storeHash = store.externalShopId;
@@ -427,7 +437,6 @@ export async function syncBigCommerceStore(
   const since = options.since ?? store.lastSyncAt ?? undefined;
   const incremental = !!since;
   const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
-  const orderCap = options.orderCap ?? -1;
 
   await StoreModel.findByIdAndUpdate(storeId, {
     syncStatus: "syncing",
@@ -466,16 +475,7 @@ export async function syncBigCommerceStore(
       byProductId: new Map<string, number>(),
     }));
 
-    let monthlyCount = 0;
-    if (orderCap > 0) {
-      const startOfMonth = new Date();
-      startOfMonth.setDate(1);
-      startOfMonth.setHours(0, 0, 0, 0);
-      monthlyCount = await OrderModel.countDocuments({
-        teamId: store.teamId,
-        orderDate: { $gte: startOfMonth },
-      });
-    }
+    const tracker = await resolveOrderCapTracker(teamId, options);
 
     const windowParams = new URLSearchParams({ limit: String(PAGE_SIZE) });
     if (since) {
@@ -503,10 +503,6 @@ export async function syncBigCommerceStore(
       const orders = Array.isArray(data) ? data : []; // 204 → null → []
 
       for (const order of orders) {
-        if (orderCap > 0 && monthlyCount >= orderCap) {
-          result.overLimit++;
-          continue;
-        }
         try {
           let products: BigCommerceOrderProduct[] | undefined;
           try {
@@ -523,16 +519,15 @@ export async function syncBigCommerceStore(
               toLogError(e)
             );
           }
-          await upsertNormalizedOrder(
-            mapBigCommerceOrder(order, products, {
-              teamId,
-              storeId,
-              storeCurrency: store.currency ?? undefined,
-              cogs,
-            })
-          );
+          const mapped = mapBigCommerceOrder(order, products, {
+            teamId,
+            storeId,
+            storeCurrency: store.currency ?? undefined,
+            cogs,
+          });
+          if (!(await admitOrder(tracker, mapped))) continue;
+          await upsertNormalizedOrder(mapped);
           result.synced++;
-          if (orderCap > 0) monthlyCount++;
         } catch (e) {
           if (e instanceof BigCommerceApiError && e.code === "RECONNECT_REQUIRED") throw e;
           result.skipped++;
@@ -560,14 +555,15 @@ export async function syncBigCommerceStore(
     // Watermark = run start, advanced only on a complete window: a
     // truncated/capped run re-scans the same window next time instead of
     // silently skipping the orders it never reached.
-    const advance = !truncated && result.overLimit === 0;
+    const outcome = planSyncOutcome(tracker, { truncated });
+    result.overLimit = outcome.overLimit;
     await StoreModel.findByIdAndUpdate(storeId, {
-      syncStatus: "idle",
-      ...(advance ? { lastSyncAt: watermarkStart } : {}),
+      syncStatus: outcome.syncStatus,
+      ...(outcome.advanceWatermark ? { lastSyncAt: watermarkStart } : {}),
       ordersCount: totalOrders,
       syncPages: result.pages,
       syncSyncedCount: result.synced,
-      syncError: null,
+      syncError: outcome.syncError,
     });
 
     logger.info("bigcommerce sync complete", {

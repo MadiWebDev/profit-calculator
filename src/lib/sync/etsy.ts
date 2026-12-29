@@ -16,8 +16,9 @@
  *    re-scans instead of silently skipping unseen receipts.
  *  - Idempotent upserts via upsertNormalizedOrder (partial-merge:
  *    undefined preserves; merchant costs 0-preserve).
- *  - Plan caps: { orderCap } stops importing at the cap; the rest
- *    are counted in result.overLimit, never deleted.
+ *  - Plan caps: enforced in-module via plan-guard (effective plan
+ *    limit unless { orderCap } overrides); over-cap new orders are
+ *    counted in result.overLimit, never deleted, and hold the watermark.
  *
  * Money contract (src/lib/profit-engine.ts): grossRevenue is
  * tax-exclusive, net of discounts, shipping charged included →
@@ -56,6 +57,13 @@ import {
 } from "@/lib/etsy";
 import { upsertNormalizedOrder, type NormalizedOrderInput } from "@/lib/sync/order-upsert";
 import type { OrderStatus, SyncOptions, SyncResult } from "@/lib/sync/types";
+import {
+  admitOrder,
+  pauseStoreIfPlanPaused,
+  pausedStoreResult,
+  planSyncOutcome,
+  resolveOrderCapTracker,
+} from "@/lib/sync/plan-guard";
 
 export type { SyncOptions, SyncResult } from "@/lib/sync/types";
 
@@ -307,6 +315,9 @@ export async function syncEtsyStore(
     isActive: true,
   });
   if (!store) throw new Error("Store not found");
+  if (await pauseStoreIfPlanPaused(storeId, teamId, "etsy")) {
+    return pausedStoreResult(storeId, !!(options.since ?? store.lastSyncAt));
+  }
   if (!store.externalShopId) {
     await StoreModel.findByIdAndUpdate(storeId, {
       syncStatus: "error",
@@ -322,7 +333,6 @@ export async function syncEtsyStore(
   const since = options.since ?? store.lastSyncAt ?? undefined;
   const incremental = !!since;
   const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
-  const orderCap = options.orderCap ?? -1;
 
   await StoreModel.findByIdAndUpdate(storeId, {
     syncStatus: "syncing",
@@ -410,17 +420,7 @@ export async function syncEtsyStore(
       logger.warn("etsy cogs map from DB failed (continuing with 0 COGS)", {}, toLogError(e));
     }
 
-    // ── Plan cap baseline ──────────────────────────────────────────
-    let monthlyCount = 0;
-    if (orderCap > 0) {
-      const startOfMonth = new Date();
-      startOfMonth.setDate(1);
-      startOfMonth.setHours(0, 0, 0, 0);
-      monthlyCount = await OrderModel.countDocuments({
-        teamId: store.teamId,
-        orderDate: { $gte: startOfMonth },
-      });
-    }
+    const tracker = await resolveOrderCapTracker(teamId, options);
 
     // ── Receipts ───────────────────────────────────────────────────
     const seenReceiptIds = new Set<string>();
@@ -448,10 +448,6 @@ export async function syncEtsyStore(
 
       for (let receipt of receipts) {
         seenReceiptIds.add(String(receipt.receipt_id));
-        if (orderCap > 0 && monthlyCount >= orderCap) {
-          result.overLimit++;
-          continue;
-        }
         try {
           // List payloads normally embed transactions; if a payload
           // lacks them, fetch the single receipt defensively.
@@ -461,18 +457,17 @@ export async function syncEtsyStore(
               accessToken
             );
           }
-          await upsertNormalizedOrder(
-            mapEtsyReceipt(receipt, {
-              teamId,
-              storeId,
-              storeCurrency: store.currency ?? "USD",
-              transactionFees: feesByReceipt.get(String(receipt.receipt_id)),
-              cogsBySku,
-              cogsByListingId,
-            })
-          );
+          const mapped = mapEtsyReceipt(receipt, {
+            teamId,
+            storeId,
+            storeCurrency: store.currency ?? "USD",
+            transactionFees: feesByReceipt.get(String(receipt.receipt_id)),
+            cogsBySku,
+            cogsByListingId,
+          });
+          if (!(await admitOrder(tracker, mapped))) continue;
+          await upsertNormalizedOrder(mapped);
           result.synced++;
-          if (orderCap > 0) monthlyCount++;
         } catch (e) {
           result.skipped++;
           logger.warn(
@@ -525,15 +520,17 @@ export async function syncEtsyStore(
       teamId: store.teamId,
       storeId: store._id,
     });
+    const outcome = planSyncOutcome(tracker, { truncated });
+    result.overLimit = outcome.overLimit;
     await StoreModel.findByIdAndUpdate(storeId, {
-      syncStatus: "idle",
-      // No watermark advance on truncation: unseen receipts must be
-      // re-scanned next run instead of skipped forever.
-      ...(truncated ? {} : { lastSyncAt: watermark }),
+      syncStatus: outcome.syncStatus,
+      // No watermark advance on truncation or cap-skip: unseen/
+      // waiting orders must be re-scanned, not skipped forever.
+      ...(outcome.advanceWatermark ? { lastSyncAt: watermark } : {}),
       ordersCount: totalOrders,
       syncPages: result.pages,
       syncSyncedCount: result.synced,
-      syncError: null,
+      syncError: outcome.syncError,
     });
     if (truncated) {
       logger.warn("etsy sync truncated at maxPages; watermark not advanced", {

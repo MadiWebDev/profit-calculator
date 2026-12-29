@@ -43,6 +43,13 @@ import {
 } from "@/lib/woocommerce";
 import { upsertNormalizedOrder, type NormalizedOrderInput } from "@/lib/sync/order-upsert";
 import { mapOrderStatus, type OrderStatus, type StatusMap, type SyncOptions, type SyncResult } from "@/lib/sync/types";
+import {
+  admitOrder,
+  pauseStoreIfPlanPaused,
+  pausedStoreResult,
+  planSyncOutcome,
+  resolveOrderCapTracker,
+} from "@/lib/sync/plan-guard";
 
 export type { SyncOptions, SyncResult } from "@/lib/sync/types";
 
@@ -295,6 +302,9 @@ export async function syncWooCommerceStore(
     isActive: true,
   });
   if (!store) throw new Error("Store not found");
+  if (await pauseStoreIfPlanPaused(storeId, teamId, "woocommerce")) {
+    return pausedStoreResult(storeId, !!(options.since ?? store.lastSyncAt));
+  }
 
   // Consumer key → accessToken, consumer secret → refreshToken (encrypted).
   const consumerKey = safeDecrypt(store.accessToken);
@@ -321,7 +331,6 @@ export async function syncWooCommerceStore(
   const since = options.since ?? store.lastSyncAt ?? undefined;
   const incremental = !!since;
   const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
-  const orderCap = options.orderCap ?? -1;
 
   await StoreModel.findByIdAndUpdate(storeId, {
     syncStatus: "syncing",
@@ -352,16 +361,7 @@ export async function syncWooCommerceStore(
       byProductId: new Map<string, number>(),
     }));
 
-    let monthlyCount = 0;
-    if (orderCap > 0) {
-      const startOfMonth = new Date();
-      startOfMonth.setDate(1);
-      startOfMonth.setHours(0, 0, 0, 0);
-      monthlyCount = await OrderModel.countDocuments({
-        teamId: store.teamId,
-        orderDate: { $gte: startOfMonth },
-      });
-    }
+    const tracker = await resolveOrderCapTracker(teamId, options);
 
     const windowParams = new URLSearchParams({
       per_page: "100",
@@ -390,21 +390,16 @@ export async function syncWooCommerceStore(
       const orders = Array.isArray(data) ? data : [];
 
       for (const order of orders) {
-        if (orderCap > 0 && monthlyCount >= orderCap) {
-          result.overLimit++;
-          continue;
-        }
         try {
-          await upsertNormalizedOrder(
-            mapWooOrder(order, {
-              teamId,
-              storeId,
-              storeCurrency: store.currency ?? undefined,
-              cogs,
-            })
-          );
+          const mapped = mapWooOrder(order, {
+            teamId,
+            storeId,
+            storeCurrency: store.currency ?? undefined,
+            cogs,
+          });
+          if (!(await admitOrder(tracker, mapped))) continue;
+          await upsertNormalizedOrder(mapped);
           result.synced++;
-          if (orderCap > 0) monthlyCount++;
         } catch (e) {
           result.skipped++;
           logger.warn("woocommerce order upsert failed", { orderId: order.id }, toLogError(e));
@@ -430,14 +425,15 @@ export async function syncWooCommerceStore(
     // Watermark = run start, advanced only on a complete window: a
     // truncated/capped run re-scans the same window next time instead of
     // silently skipping the orders it never reached.
-    const advance = !truncated && result.overLimit === 0;
+    const outcome = planSyncOutcome(tracker, { truncated });
+    result.overLimit = outcome.overLimit;
     await StoreModel.findByIdAndUpdate(storeId, {
-      syncStatus: "idle",
-      ...(advance ? { lastSyncAt: watermarkStart } : {}),
+      syncStatus: outcome.syncStatus,
+      ...(outcome.advanceWatermark ? { lastSyncAt: watermarkStart } : {}),
       ordersCount: totalOrders,
       syncPages: result.pages,
       syncSyncedCount: result.synced,
-      syncError: null,
+      syncError: outcome.syncError,
     });
 
     logger.info("woocommerce sync complete", {

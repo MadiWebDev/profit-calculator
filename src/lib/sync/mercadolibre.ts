@@ -21,8 +21,9 @@
  *    silently skipping unseen orders.
  *  - Idempotent upserts via upsertNormalizedOrder (partial-merge:
  *    undefined preserves; merchant costs 0-preserve).
- *  - Plan caps: { orderCap } stops importing at the cap; the rest are
- *    counted in result.overLimit, never deleted.
+ *  - Plan caps: enforced in-module via plan-guard (effective plan
+ *    limit unless { orderCap } overrides); over-cap new orders are
+ *    counted in result.overLimit, never deleted, and hold the watermark.
  *
  * Money contract (src/lib/profit-engine.ts): grossRevenue is
  * tax-exclusive, net of discounts, shipping charged included →
@@ -66,6 +67,13 @@ import {
   type MercadoLibrePayment,
 } from "@/lib/mercadolibre";
 import { upsertNormalizedOrder, type NormalizedOrderInput } from "@/lib/sync/order-upsert";
+import {
+  admitOrder,
+  pauseStoreIfPlanPaused,
+  pausedStoreResult,
+  planSyncOutcome,
+  resolveOrderCapTracker,
+} from "@/lib/sync/plan-guard";
 import type { OrderStatus, SyncOptions, SyncResult } from "@/lib/sync/types";
 
 export type { SyncOptions, SyncResult } from "@/lib/sync/types";
@@ -336,6 +344,9 @@ export async function syncMercadoLibreStore(
     isActive: true,
   });
   if (!store) throw new Error("Store not found");
+  if (await pauseStoreIfPlanPaused(storeId, teamId, "mercadolibre")) {
+    return pausedStoreResult(storeId, !!(options.since ?? store.lastSyncAt));
+  }
   if (!store.externalShopId) {
     await StoreModel.findByIdAndUpdate(storeId, {
       syncStatus: "error",
@@ -351,7 +362,6 @@ export async function syncMercadoLibreStore(
   const since = options.since ?? store.lastSyncAt ?? undefined;
   const incremental = !!since;
   const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
-  const orderCap = options.orderCap ?? -1;
 
   await StoreModel.findByIdAndUpdate(storeId, {
     syncStatus: "syncing",
@@ -396,17 +406,7 @@ export async function syncMercadoLibreStore(
       logger.warn("mercadolibre cogs map from DB failed (continuing with 0 COGS)", {}, toLogError(e));
     }
 
-    // ── Plan cap baseline ──────────────────────────────────────────
-    let monthlyCount = 0;
-    if (orderCap > 0) {
-      const startOfMonth = new Date();
-      startOfMonth.setDate(1);
-      startOfMonth.setHours(0, 0, 0, 0);
-      monthlyCount = await OrderModel.countDocuments({
-        teamId: store.teamId,
-        orderDate: { $gte: startOfMonth },
-      });
-    }
+    const tracker = await resolveOrderCapTracker(teamId, options);
 
     // ── Orders ─────────────────────────────────────────────────────
     // Backfill scans date_created; incremental scans date_last_updated
@@ -436,22 +436,17 @@ export async function syncMercadoLibreStore(
         const orders = page.results ?? [];
 
         for (const order of orders) {
-          if (orderCap > 0 && monthlyCount >= orderCap) {
-            result.overLimit++;
-            continue;
-          }
           try {
-            await upsertNormalizedOrder(
-              mapMercadoLibreOrder(order, {
-                teamId,
-                storeId,
-                storeCurrency: store.currency ?? "USD",
-                cogsBySku,
-                cogsByItemId,
-              })
-            );
+            const mapped = mapMercadoLibreOrder(order, {
+              teamId,
+              storeId,
+              storeCurrency: store.currency ?? "USD",
+              cogsBySku,
+              cogsByItemId,
+            });
+            if (!(await admitOrder(tracker, mapped))) continue;
+            await upsertNormalizedOrder(mapped);
             result.synced++;
-            if (orderCap > 0) monthlyCount++;
           } catch (e) {
             result.skipped++;
             logger.warn(
@@ -486,15 +481,17 @@ export async function syncMercadoLibreStore(
       teamId: store.teamId,
       storeId: store._id,
     });
+    const outcome = planSyncOutcome(tracker, { truncated });
+    result.overLimit = outcome.overLimit;
     await StoreModel.findByIdAndUpdate(storeId, {
-      syncStatus: "idle",
-      // No watermark advance on truncation: unseen orders must be
-      // re-scanned next run instead of skipped forever.
-      ...(truncated ? {} : { lastSyncAt: watermark }),
+      syncStatus: outcome.syncStatus,
+      // No watermark advance on truncation or cap-skip: unseen/
+      // waiting orders must be re-scanned, not skipped forever.
+      ...(outcome.advanceWatermark ? { lastSyncAt: watermark } : {}),
       ordersCount: totalOrders,
       syncPages: result.pages,
       syncSyncedCount: result.synced,
-      syncError: null,
+      syncError: outcome.syncError,
     });
     if (truncated) {
       logger.warn("mercadolibre sync truncated at maxPages; watermark not advanced", {
