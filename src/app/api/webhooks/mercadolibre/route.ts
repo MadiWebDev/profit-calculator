@@ -10,6 +10,9 @@ import {
 } from "@/lib/mercadolibre";
 import { mapMercadoLibreOrder, syncMercadoLibreStore } from "@/lib/sync/mercadolibre";
 import { upsertNormalizedOrder } from "@/lib/sync/order-upsert";
+import OrderModel from "@/models/Order";
+import { getEffectivePlan, getStoreSyncAllowance } from "@/lib/entitlements";
+import { OrderCapTracker } from "@/lib/order-cap";
 
 /**
  * POST /api/webhooks/mercadolibre — Mercado Libre notifications.
@@ -147,16 +150,46 @@ export async function POST(req: Request) {
             await finishWebhookEvent(eventId, { status: "processed" });
             return;
           }
-          await upsertNormalizedOrder(
-            mapMercadoLibreOrder(order, {
-              teamId: store.teamId.toString(),
-              storeId: store._id.toString(),
-              storeCurrency: store.currency ?? "USD",
-            })
-          );
+          const teamId = store.teamId.toString();
+          const storeId = store._id.toString();
+          const mapped = mapMercadoLibreOrder(order, {
+            teamId,
+            storeId,
+            storeCurrency: store.currency ?? "USD",
+          });
+          // Plan gate (Wave B2): updates always apply; a NEW order is
+          // skipped when the store is paused by plan or its orderDate
+          // month is at the order cap (cancelled never counts). The
+          // polling sync backfills it after an upgrade.
+          const existing = await OrderModel.exists({
+            teamId: store.teamId,
+            storeId: store._id,
+            externalId: mapped.externalId,
+          });
+          let skip = false;
+          if (!existing) {
+            const allowance = await getStoreSyncAllowance(teamId);
+            if (allowance.pausedStoreIds.has(storeId)) {
+              logger.info("mercadolibre order webhook skipped: store paused by plan", { storeId });
+              skip = true;
+            } else if (mapped.status !== "cancelled") {
+              const effective = await getEffectivePlan(teamId);
+              const tracker = await OrderCapTracker.forTeam(
+                teamId,
+                effective.limits.ordersPerMonth
+              );
+              if (!tracker.tryConsume(mapped.orderDate, false)) {
+                logger.info("mercadolibre order webhook skipped: monthly order cap", { storeId });
+                skip = true;
+              }
+            }
+          }
+          if (!skip) await upsertNormalizedOrder(mapped);
         } else {
           // payments topic: throttled incremental sync re-reads the
-          // affected orders (refunds/fees) with the store token.
+          // affected orders (refunds/fees) with the store token. The
+          // sync module self-caps (plan-guard: paused store + order
+          // tracker, Wave B1), so no extra gate is needed here.
           const lastSync = store.lastSyncAt?.getTime() ?? 0;
           if (Date.now() - lastSync >= PAYMENTS_SYNC_THROTTLE_MS) {
             await syncMercadoLibreStore(

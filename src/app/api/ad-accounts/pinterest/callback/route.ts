@@ -63,8 +63,11 @@ export async function GET(req: NextRequest) {
   }
   const teamId = decodedState.teamId;
 
-  // ── 1b. Plan limit: ad platforms (new connections only) ────────────────────
+  // ── 1b. Plan limit: ad platforms (platform-unit cap; already-active
+  // platform = reconnect/token refresh, exempt; all accounts of the
+  // platform upsert under that one unit) ────────────────────
   try {
+    await connectDB();
     const { checkEntitlement } = await import("@/lib/entitlements");
     const existingPlatform = await AdAccountModel.findOne({
       teamId: new mongoose.Types.ObjectId(teamId),
@@ -72,16 +75,20 @@ export async function GET(req: NextRequest) {
       isActive: true,
     }).select("_id").lean();
     if (!existingPlatform) {
-      const ent = await checkEntitlement(teamId, "adplatforms.connect");
+      const ent = await checkEntitlement(teamId, "adplatforms.connect", { count: 1 });
       if ("response" in ent) {
         return NextResponse.redirect(
           new URL("/dashboard/settings?error=plan_limit", SITE_URL)
         );
       }
     }
-  } catch {
-    // Non-fatal: entitlement failures must not break OAuth mid-flight.
-    // The auth-init route already gated this; the callback re-checks best-effort.
+  } catch (e) {
+    // Fail closed (Wave B2): a broken entitlement read must not wave a
+    // new ad platform past the plan cap. The merchant can retry.
+    logger.warn("[Ad CB] entitlement check failed", {}, toLogError(e));
+    return NextResponse.redirect(
+      new URL("/dashboard/settings?error=plan_limit", SITE_URL)
+    );
   }
 
   await connectDB();

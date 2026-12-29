@@ -121,19 +121,26 @@ export async function GET(req: NextRequest) {
       .select("externalShopId")
       .lean();
     const existingIds = new Set(existing.map((s) => s.externalShopId));
-    const hasNewShop = shops.some((s) => !existingIds.has(s.shopId));
-    if (hasNewShop) {
+    // One authorization can cover several shops: the cap charge is the
+    // number of NEW shops (not already active), not a flat 1 — a
+    // 3-shop authorization on a 1-slot plan must not slip through.
+    const newShopCount = shops.filter((s) => !existingIds.has(s.shopId)).length;
+    if (newShopCount > 0) {
       const { checkEntitlement } = await import("@/lib/entitlements");
-      const ent = await checkEntitlement(teamId, "stores.connect");
+      const ent = await checkEntitlement(teamId, "stores.connect", {
+        count: newShopCount,
+      });
       if ("response" in ent) {
         logger.warn("[TikTokShop CB] store limit reached");
         return redirect("/onboarding?error=plan_limit");
       }
     }
   } catch (e) {
-    // Non-entitlement errors must not break OAuth; log and continue
-    // (same pattern as the Shopify/Etsy callbacks).
-    logger.warn("[TikTokShop CB] entitlement check failed (non-fatal)", {}, toLogError(e));
+    // Fail closed (Wave B2): a broken entitlement read must not
+    // wave a connect past the plan cap. The merchant can retry;
+    // plan_limit is the honest, UI-known outcome.
+    logger.warn("[TikTokShop CB] entitlement check failed", {}, toLogError(e));
+    return redirect("/onboarding?error=plan_limit");
   }
 
   // ── Upsert one Store per authorized shop ─────────────────────────

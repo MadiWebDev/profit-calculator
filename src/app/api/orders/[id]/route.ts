@@ -7,6 +7,14 @@ import { calcOrderProfit } from "@/lib/profit-engine";
 import { normalizeCurrencyCode } from "@/lib/money-currency";
 import { formatCurrency } from "@/lib/utils";
 import { logAudit } from "@/lib/audit";
+import {
+  EntitlementError,
+  entitlementResponse,
+  getEffectivePlan,
+  monthWindow,
+  suggestUpgrade,
+} from "@/lib/entitlements";
+import { OrderCapTracker } from "@/lib/order-cap";
 import mongoose from "mongoose";
 
 // ── GET /api/orders/[id] ──────────────────────────────────────────────────────
@@ -65,6 +73,55 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   await connectDB();
   const order = await OrderModel.findOne({ _id: id, teamId: session.teamId });
   if (!order) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  // Plan cap (Wave B2): orders count against their orderDate month, so
+  // moving an order into a different month — or un-cancelling it —
+  // needs a free slot in the target month. Checked BEFORE mutating;
+  // the order's own slot in its current month does not count against
+  // the target. Same-month edits and moves of cancelled orders (which
+  // never count) are always allowed.
+  {
+    const nextDate =
+      body.orderDate !== undefined && !isNaN(new Date(body.orderDate).getTime())
+        ? new Date(body.orderDate)
+        : order.orderDate;
+    const nextStatus =
+      ["pending", "fulfilled", "refunded", "cancelled"].includes(body.status)
+        ? body.status
+        : order.status;
+    const wasCounted = order.status !== "cancelled";
+    const willCount = nextStatus !== "cancelled";
+    const monthChanges =
+      monthWindow(nextDate).key !== monthWindow(order.orderDate).key;
+    if (willCount && (monthChanges || !wasCounted)) {
+      const effective = await getEffectivePlan(session.teamId);
+      const tracker = await OrderCapTracker.forTeam(
+        session.teamId,
+        effective.limits.ordersPerMonth
+      );
+      // Already counted in the target month only when the month does
+      // not change and it was counted before — excluded above.
+      if (!tracker.tryConsume(nextDate, false)) {
+        const used = tracker.countFor(nextDate);
+        const r = entitlementResponse(
+          new EntitlementError({
+            code: "PLAN_LIMIT",
+            action: "orders.import",
+            limit: effective.limits.ordersPerMonth,
+            used,
+            upgradeTo: suggestUpgrade("ordersPerMonth", used + 1),
+            message:
+              `You've reached your plan's limit of ${effective.limits.ordersPerMonth} ` +
+              `monthly orders for ${monthWindow(nextDate).key} (${used} used), ` +
+              `so this order cannot be moved into that month.`,
+            plan: effective.plan,
+            planSource: effective.source,
+          })
+        );
+        return NextResponse.json(r.body, { status: r.status });
+      }
+    }
+  }
 
   // Fields that, if changed, require profit recomputation
   const MONETARY_FIELDS = [

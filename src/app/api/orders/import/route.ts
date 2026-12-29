@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withRateLimit } from "@/lib/rate-limit";
 import { requireAuth } from "@/lib/api-helpers";
 import { checkEntitlement } from "@/lib/entitlements";
+import { OrderCapTracker } from "@/lib/order-cap";
 import { connectDB } from "@/lib/db";
 import StoreModel from "@/models/Store";
 import TeamModel from "@/models/Team";
@@ -53,9 +54,16 @@ export async function POST(req: Request) {
 
     await connectDB();
 
-    // Plan limit: monthly orders (counted conservatively by row count)
-    const orderEnt = await checkEntitlement(session.teamId, "orders.import", { count: data.length });
-    if ("response" in orderEnt) return orderEnt.response;
+    // Plan gates (Wave B2): csv.import is the boolean feature gate.
+    // The monthly order cap is NOT an all-or-nothing row-count check:
+    // each NEW row charges its own orderDate month via OrderCapTracker
+    // and rows that fit import (partial import, reported honestly).
+    const csvEnt = await checkEntitlement(session.teamId, "csv.import");
+    if ("response" in csvEnt) return csvEnt.response;
+    const tracker = await OrderCapTracker.forTeam(
+      session.teamId,
+      csvEnt.effective.limits.ordersPerMonth
+    );
 
     // Team currency is a derivation source for rows without a currency
     // column (user display > team > store — see src/lib/money-currency.ts).
@@ -71,8 +79,8 @@ export async function POST(req: Request) {
     // Find or create the CSV store
     let store = await StoreModel.findOne({ teamId: session.teamId, platform: "csv_manual", name: storeName });
     if (!store) {
-      const storeEnt = await checkEntitlement(session.teamId, "stores.connect");
-      if ("response" in storeEnt) return storeEnt.response;
+      // csv_manual stores are exempt from stores.connect (never counted
+      // against the store cap) — create freely even at the limit.
       store = await StoreModel.create({
         teamId: session.teamId,
         name: storeName,
@@ -81,15 +89,25 @@ export async function POST(req: Request) {
         syncStatus: "idle",
         isActive: true,
       });
-    } else if (storeCurrency && !normalizeCurrencyCode(store.currency)) {
-      // A store created before the model default was removed may have no
-      // usable currency; stamp the one the user was working in.
-      store.currency = storeCurrency;
-      await store.save();
+    } else {
+      // Reactivate freely (cap-exempt); stamp a usable currency on
+      // pre-default-removal rows.
+      let dirty = false;
+      if (!store.isActive) {
+        store.isActive = true;
+        dirty = true;
+      }
+      if (storeCurrency && !normalizeCurrencyCode(store.currency)) {
+        store.currency = storeCurrency;
+        dirty = true;
+      }
+      if (dirty) await store.save();
     }
 
     let imported = 0;
     let skipped = 0;
+    let planLimitSkipped = 0;
+    const teamOid = new mongoose.Types.ObjectId(session.teamId);
 
     for (const row of data) {
       try {
@@ -128,7 +146,29 @@ export async function POST(req: Request) {
         });
         if (!currency) { skipped++; continue; }
 
-        const teamOid = new mongoose.Types.ObjectId(session.teamId);
+        const status = (["fulfilled","pending","refunded","cancelled"].includes(
+          (row.status ?? "").trim().toLowerCase()
+        )
+          ? (row.status as string).trim().toLowerCase()
+          : "fulfilled") as "fulfilled" | "pending" | "refunded" | "cancelled";
+
+        // Partial import (Wave B2): an existing row (same store +
+        // externalId) is an update and exempt; a NEW non-cancelled row
+        // must fit its orderDate month's cap (future-dated rows charge
+        // their future month — no bypass). Cancelled rows never count.
+        if (status !== "cancelled") {
+          const existing = await OrderModel.exists({
+            teamId: teamOid,
+            storeId: store._id,
+            externalId,
+          });
+          if (!existing && !tracker.tryConsume(orderDate, false)) {
+            planLimitSkipped++;
+            skipped++;
+            continue;
+          }
+        }
+
         await OrderModel.findOneAndUpdate(
           { teamId: teamOid, storeId: store._id, externalId },
           {
@@ -146,11 +186,7 @@ export async function POST(req: Request) {
               netProfit: profit.netProfit,
               profitMargin: profit.netMargin,
               customerEmail: row.customer_email ?? row.email ?? undefined,
-              status: (["fulfilled","pending","refunded","cancelled"].includes(
-                (row.status ?? "").trim().toLowerCase()
-              )
-                ? (row.status as string).trim().toLowerCase()
-                : "fulfilled") as "fulfilled" | "pending" | "refunded" | "cancelled",
+              status,
               importedFrom: "csv",
             },
           },
@@ -170,10 +206,24 @@ export async function POST(req: Request) {
       userId: new mongoose.Types.ObjectId(session.userId),
       action: "order.imported",
       description: `Imported ${imported} orders via CSV into store "${storeName}"`,
-      metadata: { imported, skipped },
+      metadata: { imported, skipped, planLimitSkipped },
     });
 
-    return NextResponse.json({ imported, errors: skipped });
+    return NextResponse.json({
+      imported,
+      // `errors` kept for existing clients; `skipped` is the same total.
+      errors: skipped,
+      skipped,
+      planLimitSkipped,
+      ...(planLimitSkipped > 0
+        ? {
+            message:
+              `${imported} orders imported. ${planLimitSkipped} skipped: ` +
+              `your plan's monthly order limit (${tracker.limit}/month) was ` +
+              `reached for those orders' months. Upgrade to import the rest.`,
+          }
+        : {}),
+    });
   } catch (err) {
     logger.error("CSV import failed", toLogError(err), { teamId: session.teamId });
     return NextResponse.json({ error: "Import failed" }, { status: 500 });

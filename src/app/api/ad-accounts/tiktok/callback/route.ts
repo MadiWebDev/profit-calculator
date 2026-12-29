@@ -61,6 +61,36 @@ export async function GET(req: NextRequest) {
   }
   const teamId = decoded.teamId;
 
+  // ── 1b. Plan limit: ad platforms (platform-unit cap) ─────────────────────
+  // TikTok was missing this check (Wave B2). The cap unit is the distinct
+  // platform: if TikTok is already active this is a reconnect/token
+  // refresh and consumes no slot — every advertiser account returned by
+  // the authorization is then upserted under that one platform unit.
+  // Fail closed: a broken entitlement read must not wave a new platform
+  // past the cap; the merchant can retry.
+  try {
+    await connectDB();
+    const { checkEntitlement } = await import("@/lib/entitlements");
+    const existingPlatform = await AdAccountModel.findOne({
+      teamId: new mongoose.Types.ObjectId(teamId),
+      platform: "tiktok",
+      isActive: true,
+    }).select("_id").lean();
+    if (!existingPlatform) {
+      const ent = await checkEntitlement(teamId, "adplatforms.connect", { count: 1 });
+      if ("response" in ent) {
+        return NextResponse.redirect(
+          new URL("/dashboard/settings?error=plan_limit", SITE_URL)
+        );
+      }
+    }
+  } catch (e) {
+    logger.warn("[TikTok CB] entitlement check failed", {}, toLogError(e));
+    return NextResponse.redirect(
+      new URL("/dashboard/settings?error=plan_limit", SITE_URL)
+    );
+  }
+
   const appId     = process.env.TIKTOK_APP_ID!;
   const appSecret = process.env.TIKTOK_APP_SECRET!;
 
