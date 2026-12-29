@@ -20,6 +20,11 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { CURRENCIES as ALL_CURRENCIES, getCurrencyDef, useCurrency } from "@/components/dashboard/CurrencyContext";
 import { defaultFormCurrency } from "@/lib/money-currency";
 import { useRole } from "@/components/dashboard/RoleContext";
+import {
+  PlanLimitNotice,
+  parsePlanLimit,
+  type PlanLimitInfo,
+} from "@/lib/plan-limit-client";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -156,11 +161,12 @@ interface OrderFormProps {
   onSubmit: (form: OrderFormState) => Promise<void>;
   loading: boolean;
   error: string | null;
+  planLimit?: PlanLimitInfo | null;
 }
 
 function OrderFormModal({
   title, initialValues = EMPTY_FORM, submitLabel,
-  onClose, onSubmit, loading, error,
+  onClose, onSubmit, loading, error, planLimit,
 }: OrderFormProps) {
   // The display currency is read here (before the form state) because
   // the form's currency defaults to it when the modal opens.
@@ -237,6 +243,7 @@ function OrderFormModal({
         </div>
 
         <form onSubmit={handleSubmit} className="px-6 py-5 space-y-5">
+          {planLimit && <PlanLimitNotice info={planLimit} />}
           {error && (
             <div role="alert" className="flex items-center gap-2 text-sm text-red-600 bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg px-3 py-2">
               <AlertTriangle className="h-4 w-4 flex-shrink-0" />
@@ -480,6 +487,7 @@ function CsvImportModal({ onClose, onImported }: CsvImportModalProps) {
   const [file, setFile]             = useState<File | null>(null);
   const [loading, setLoading]       = useState(false);
   const [error, setError]           = useState<string | null>(null);
+  const [planLimit, setPlanLimit]   = useState<PlanLimitInfo | null>(null);
   const [result, setResult]         = useState<{ imported: number; errors: number } | null>(null);
   // Real upload percentage from the browser's upload-progress events
   // (null until the first event fires — no percentage is ever invented).
@@ -514,6 +522,7 @@ function CsvImportModal({ onClose, onImported }: CsvImportModalProps) {
     if (!storeName.trim()) { setError("Enter a store name.");           return; }
     setLoading(true);
     setError(null);
+    setPlanLimit(null);
     setProgress(null);
     try {
       const fd = new FormData();
@@ -524,7 +533,9 @@ function CsvImportModal({ onClose, onImported }: CsvImportModalProps) {
       const res = await uploadWithProgress("/api/orders/import", fd, (pct) => setProgress(pct));
       const json = (res.json ?? {}) as { imported?: number; errors?: number; error?: string };
       if (!res.ok) {
-        setError(json.error ?? "Import failed. Please try again.");
+        const planInfo = parsePlanLimit(res.status, res.json);
+        if (planInfo) setPlanLimit(planInfo);
+        else setError(json.error ?? "Import failed. Please try again.");
         return;
       }
       setProgress(100);
@@ -601,6 +612,7 @@ function CsvImportModal({ onClose, onImported }: CsvImportModalProps) {
                 </div>
               </div>
 
+              {planLimit && <PlanLimitNotice info={planLimit} />}
               {error && (
                 <div role="alert" className="flex items-center gap-2 text-sm text-red-600 bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg px-3 py-2">
                   <AlertTriangle className="h-4 w-4 flex-shrink-0" />
@@ -718,6 +730,7 @@ export function OrdersClient({ data }: { data: OrdersData }) {
   // Shared form loading / error state
   const [formLoading, setFormLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [formPlanLimit, setFormPlanLimit] = useState<PlanLimitInfo | null>(null);
 
   // ── URL-driven search / pagination (unchanged from original) ───────────────
   const goSearch = (q: string) => {
@@ -771,6 +784,7 @@ export function OrdersClient({ data }: { data: OrdersData }) {
   const handleCreate = async (form: OrderFormState) => {
     setFormLoading(true);
     setFormError(null);
+    setFormPlanLimit(null);
     try {
       const res = await fetch("/api/orders", {
         method: "POST",
@@ -794,8 +808,10 @@ export function OrdersClient({ data }: { data: OrdersData }) {
         }),
       });
       if (!res.ok) {
-        const j = await res.json();
-        setFormError(j.error ?? "Failed to create order");
+        const j = await res.json().catch(() => ({}));
+        const planInfo = parsePlanLimit(res.status, j);
+        if (planInfo) setFormPlanLimit(planInfo);
+        else setFormError(j.error ?? "Failed to create order");
         return;
       }
       const { order: newOrder } = await res.json();
@@ -824,6 +840,7 @@ export function OrdersClient({ data }: { data: OrdersData }) {
     if (!editTarget) return;
     setFormLoading(true);
     setFormError(null);
+    setFormPlanLimit(null);
     try {
       const res = await fetch(`/api/orders/${editTarget.id}`, {
         method: "PATCH",
@@ -847,8 +864,10 @@ export function OrdersClient({ data }: { data: OrdersData }) {
         }),
       });
       if (!res.ok) {
-        const j = await res.json();
-        setFormError(j.error ?? "Failed to update order");
+        const j = await res.json().catch(() => ({}));
+        const planInfo = parsePlanLimit(res.status, j);
+        if (planInfo) setFormPlanLimit(planInfo);
+        else setFormError(j.error ?? "Failed to update order");
         return;
       }
       // Re-fetch updated order from server for accuracy
@@ -897,8 +916,8 @@ export function OrdersClient({ data }: { data: OrdersData }) {
   };
 
   // ── Close modals & reset error ─────────────────────────────────────────────
-  const closeCreate = () => { setShowCreate(false); setFormError(null); };
-  const closeEdit   = () => { setEditTarget(null);  setFormError(null); };
+  const closeCreate = () => { setShowCreate(false); setFormError(null); setFormPlanLimit(null); };
+  const closeEdit   = () => { setEditTarget(null);  setFormError(null); setFormPlanLimit(null); };
 
   return (
     <>
@@ -911,6 +930,7 @@ export function OrdersClient({ data }: { data: OrdersData }) {
           onSubmit={handleCreate}
           loading={formLoading}
           error={formError}
+          planLimit={formPlanLimit}
         />
       )}
       {editTarget && (
@@ -922,6 +942,7 @@ export function OrdersClient({ data }: { data: OrdersData }) {
           onSubmit={handleEdit}
           loading={formLoading}
           error={formError}
+          planLimit={formPlanLimit}
         />
       )}
       {deleteTarget && (

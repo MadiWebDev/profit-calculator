@@ -14,6 +14,12 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import {
+  BILLING_URL,
+  PlanLimitNotice,
+  parsePlanLimit,
+  type PlanLimitInfo,
+} from "@/lib/plan-limit-client";
 
 interface ApiKey {
   id: string;
@@ -77,6 +83,7 @@ export function ApiKeysClient({ keys: initialKeys, plan }: Props) {
   const [revoking, setRevoking] = useState<string | null>(null);
   const [rotating, setRotating] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [planLimit, setPlanLimit] = useState<PlanLimitInfo | null>(null);
   const [newKeySecret, setNewKeySecret] = useState<string | null>(null);
   const [newKeyTitle, setNewKeyTitle] = useState("API key created successfully");
   const [showSecret, setShowSecret] = useState(false);
@@ -95,7 +102,7 @@ export function ApiKeysClient({ keys: initialKeys, plan }: Props) {
   const createKey = async () => {
     if (!keyName.trim()) { setError("Key name is required."); return; }
     if (selectedScopes.length === 0) { setError("Select at least one scope."); return; }
-    setCreating(true); setError(null);
+    setCreating(true); setError(null); setPlanLimit(null);
     try {
       const res = await fetch("/api/keys", {
         method: "POST",
@@ -106,8 +113,13 @@ export function ApiKeysClient({ keys: initialKeys, plan }: Props) {
           expiresIn: expiresIn ? parseInt(expiresIn) : undefined,
         }),
       });
-      const j = await res.json();
-      if (!res.ok) { setError(j.error ?? "Failed to create key."); return; }
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const planInfo = parsePlanLimit(res.status, j);
+        if (planInfo) setPlanLimit(planInfo);
+        else setError(j.error ?? "Failed to create key.");
+        return;
+      }
 
       // Show the raw key once — never stored
       setNewKeySecret(j.key);
@@ -142,7 +154,7 @@ export function ApiKeysClient({ keys: initialKeys, plan }: Props) {
     setRevoking(id);
     try {
       const res = await fetch(`/api/keys?id=${id}`, { method: "DELETE" });
-      if (!res.ok) { const j = await res.json(); setError(j.error ?? "Revoke failed."); return; }
+      if (!res.ok) { const j = await res.json().catch(() => ({})); setError(j.error ?? "Revoke failed."); return; }
       setKeys((prev) => prev.filter((k) => k.id !== id));
     } finally {
       setRevoking(null);
@@ -151,11 +163,16 @@ export function ApiKeysClient({ keys: initialKeys, plan }: Props) {
 
   const rotateKey = async (id: string, name: string) => {
     if (!confirm(`Rotate API key "${name}"? The old key stops working immediately and a replacement key will be shown once.`)) return;
-    setRotating(id); setError(null);
+    setRotating(id); setError(null); setPlanLimit(null);
     try {
       const res = await fetch(`/api/keys/rotate?id=${id}`, { method: "POST" });
-      const j = await res.json();
-      if (!res.ok) { setError(j.error ?? "Rotation failed."); return; }
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const planInfo = parsePlanLimit(res.status, j);
+        if (planInfo) setPlanLimit(planInfo);
+        else setError(j.error ?? "Rotation failed.");
+        return;
+      }
       // Show the replacement raw key once — never stored
       setNewKeySecret(j.key);
       setNewKeyTitle("API key rotated — update your integration");
@@ -199,7 +216,9 @@ export function ApiKeysClient({ keys: initialKeys, plan }: Props) {
         )}
       </div>
 
-      {/* Plan gate */}
+      {/* Plan gate — a downgraded ex-Pro account keeps its existing
+          keys visible read-only below (revoke still works); only
+          creating/rotating and API use itself need Pro. */}
       {!isPro && (
         <Card>
           <CardContent className="py-10 text-center space-y-3">
@@ -207,19 +226,24 @@ export function ApiKeysClient({ keys: initialKeys, plan }: Props) {
             <div>
               <p className="font-semibold text-[var(--color-foreground)]">API Access requires the Pro plan</p>
               <p className="text-sm text-[var(--color-muted-foreground)] mt-1">
-                Generate API keys and access your orders, products, and reports programmatically.
+                {keys.length > 0
+                  ? "Your existing keys are listed below read-only — API access is paused on your current plan, but you can still revoke keys. Upgrade to Pro to restore API access and create or rotate keys."
+                  : "Generate API keys and access your orders, products, and reports programmatically."}
               </p>
             </div>
-            <Button size="sm" onClick={() => router.push("/dashboard/settings")} className="gap-2">
+            <Button size="sm" onClick={() => router.push(BILLING_URL)} className="gap-2">
               <Key className="h-3.5 w-3.5" /> Upgrade to Pro
             </Button>
           </CardContent>
         </Card>
       )}
 
-      {isPro && (
+      {(isPro || keys.length > 0) && (
         <>
           {/* Alerts */}
+          {planLimit && (
+            <PlanLimitNotice info={planLimit} onDismiss={() => setPlanLimit(null)} />
+          )}
           {error && (
             <div className="flex items-center gap-2 rounded-lg bg-red-50 dark:bg-red-950 border border-red-200 px-4 py-3 text-sm text-red-700">
               <AlertTriangle className="h-4 w-4 flex-shrink-0" />{error}
@@ -256,7 +280,7 @@ export function ApiKeysClient({ keys: initialKeys, plan }: Props) {
           )}
 
           {/* Create form */}
-          {showCreate && (
+          {isPro && showCreate && (
             <Card>
               <CardHeader className="pb-3">
                 <CardTitle className="text-base flex items-center gap-2">
@@ -373,9 +397,11 @@ export function ApiKeysClient({ keys: initialKeys, plan }: Props) {
                       Create a key to start integrating with external tools.
                     </p>
                   </div>
-                  <Button size="sm" onClick={() => setShowCreate(true)} className="gap-2">
-                    <Plus className="h-3.5 w-3.5" /> Create First Key
-                  </Button>
+                  {isPro && (
+                    <Button size="sm" onClick={() => setShowCreate(true)} className="gap-2">
+                      <Plus className="h-3.5 w-3.5" /> Create First Key
+                    </Button>
+                  )}
                 </div>
               ) : (
                 <div className="divide-y divide-[var(--color-border)]">
@@ -432,6 +458,7 @@ export function ApiKeysClient({ keys: initialKeys, plan }: Props) {
 
                           {/* Rotate + Revoke */}
                           <div className="flex items-center gap-1 flex-shrink-0">
+                            {isPro && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -446,6 +473,7 @@ export function ApiKeysClient({ keys: initialKeys, plan }: Props) {
                                 : <RefreshCw className="h-4 w-4" />
                               }
                             </Button>
+                            )}
                             <Button
                               variant="ghost"
                               size="sm"
@@ -471,6 +499,7 @@ export function ApiKeysClient({ keys: initialKeys, plan }: Props) {
           </Card>
 
           {/* Usage guide */}
+          {isPro && (
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base flex items-center gap-2">
@@ -505,6 +534,7 @@ Content-Type: application/json`}
               </div>
             </CardContent>
           </Card>
+          )}
         </>
       )}
     </div>
