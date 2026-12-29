@@ -29,6 +29,12 @@ import { useCurrency } from "@/components/dashboard/CurrencyContext";
 import { useDisplayTimezone } from "@/components/dashboard/TimezoneContext";
 import type { PeriodSummary } from "@/lib/profit-engine";
 import { platformIcon, platformLabel } from "@/lib/store-platforms";
+import {
+  BILLING_URL,
+  PlanLimitNotice,
+  readPlanLimit,
+  type PlanLimitInfo,
+} from "@/lib/plan-limit-client";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -82,6 +88,7 @@ interface StoreInfo {
   name: string;
   platform: string;
   syncStatus: string;
+  syncError?: string | null;
   lastSyncAt?: string;
   ordersCount: number;
   currency: string;
@@ -463,37 +470,112 @@ export function OverviewClient({ data }: { data: OverviewData }) {
   };
 
   // ── AI Insights ────────────────────────────────────────────────────────────
+  // Gated on the EFFECTIVE entitlement from /api/usage (limits.aiInsights),
+  // not the display plan: a free-trial account is plan "free" but holds
+  // Growth limits, and a past-due-ended ex-Growth account is the reverse.
+  // null = not resolved yet.
+  const [aiEntitled,      setAiEntitled]      = useState<boolean | null>(null);
   const [insights,        setInsights]        = useState<AiInsight[]>([]);
   const [insightsLoading, setInsightsLoading] = useState(false);
   const [insightsLoaded,  setInsightsLoaded]  = useState(false);
+  const [insightsPlanLimit, setInsightsPlanLimit] = useState<PlanLimitInfo | null>(null);
+  const [insightsError,   setInsightsError]   = useState<string | null>(null);
 
   const loadInsights = useCallback(async () => {
     setInsightsLoading(true);
+    setInsightsError(null);
     try {
       const res = await fetch("/api/ai-insights", { method: "POST" });
-      if (res.ok) { const j = await res.json(); setInsights(j.insights ?? []); setInsightsLoaded(true); }
-    } catch { /* non-fatal */ } finally { setInsightsLoading(false); }
+      if (res.ok) {
+        const j = await res.json();
+        setInsights(j.insights ?? []);
+        setInsightsLoaded(true);
+        setInsightsPlanLimit(null);
+        return;
+      }
+      // Non-ok is never silent: plan limits get the upgrade notice,
+      // anything else an honest error with retry.
+      const planInfo = await readPlanLimit(res);
+      if (planInfo) {
+        setInsightsPlanLimit(planInfo);
+        setAiEntitled(false);
+      } else {
+        const j = await res.json().catch(() => ({}));
+        setInsightsError(j.error ?? "AI insights could not be loaded.");
+        setInsightsLoaded(true);
+      }
+    } catch {
+      setInsightsError("AI insights could not be loaded. Check your connection and try again.");
+      setInsightsLoaded(true);
+    } finally { setInsightsLoading(false); }
   }, []);
 
-  // Fetch AI insights when the plan changes — a genuine fetch-on-change effect;
-  // the compiler rule is suppressed locally because there is no event to attach this to.
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/usage")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (cancelled) return;
+        // Fall back to the display plan only if usage is unavailable.
+        setAiEntitled(
+          j ? Boolean(j.limits?.aiInsights) : plan === "growth" || plan === "pro"
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setAiEntitled(plan === "growth" || plan === "pro");
+      });
+    return () => { cancelled = true; };
+  }, [plan]);
+
+  // Fetch AI insights once entitlement resolves — a genuine
+  // fetch-on-change effect; the compiler rule is suppressed locally
+  // because there is no event to attach this to.
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    if (plan === "growth" || plan === "pro") loadInsights();
-  }, [plan, loadInsights]);
+    if (aiEntitled) loadInsights();
+  }, [aiEntitled, loadInsights]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // ── Sync ───────────────────────────────────────────────────────────────────
   const [syncActive, updateSyncActive] = useState(false);
   const [syncNotice, updateSyncNotice] = useState<string | null>(null);
+  const [syncPlanLimit, setSyncPlanLimit] = useState<PlanLimitInfo | null>(null);
 
   const syncAll = async () => {
     if (!stores.length) return;
-    updateSyncActive(true); updateSyncNotice(null);
+    updateSyncActive(true); updateSyncNotice(null); setSyncPlanLimit(null);
     try {
-      await Promise.all(stores.map((s) => fetch(`/api/stores/${s.id}/sync`, { method: "POST" }).catch(() => null)));
-      updateSyncNotice("Sync started — data will update within a minute.");
-      setTimeout(() => { updateSyncNotice(null); router.refresh(); }, 3500);
+      const results = await Promise.all(
+        stores.map(async (s) => {
+          try {
+            const res = await fetch(`/api/stores/${s.id}/sync`, { method: "POST" });
+            const planInfo = await readPlanLimit(res);
+            return { ok: res.ok, planInfo };
+          } catch {
+            return { ok: false, planInfo: null };
+          }
+        })
+      );
+      const started = results.filter((r) => r.ok).length;
+      const planInfo = results.find((r) => r.planInfo)?.planInfo ?? null;
+      if (planInfo) {
+        // Persistent plan message; partial success stated honestly.
+        setSyncPlanLimit(planInfo);
+        if (started > 0) {
+          updateSyncNotice(`Sync started for ${started} of ${stores.length} stores.`);
+        }
+        router.refresh();
+        return;
+      }
+      if (started === stores.length) {
+        updateSyncNotice("Sync started — data will update within a minute.");
+        setTimeout(() => { updateSyncNotice(null); router.refresh(); }, 3500);
+      } else if (started > 0) {
+        updateSyncNotice(`Sync started for ${started} of ${stores.length} stores; the rest could not be started.`);
+        router.refresh();
+      } else {
+        updateSyncNotice("Sync could not be started for any store. Please try again.");
+      }
     } catch { updateSyncNotice("Sync failed. Please try again."); } finally { updateSyncActive(false); }
   };
 
@@ -555,6 +637,9 @@ export function OverviewClient({ data }: { data: OverviewData }) {
           <RefreshCw className="h-4 w-4 flex-shrink-0" />{syncNotice}
         </div>
       )}
+      {syncPlanLimit && (
+        <PlanLimitNotice info={syncPlanLimit} onDismiss={() => setSyncPlanLimit(null)} />
+      )}
 
       {/* Onboarding checklist */}
       <OnboardingChecklist
@@ -588,7 +673,7 @@ export function OverviewClient({ data }: { data: OverviewData }) {
             </Button>
           )}
           {canManageBilling && plan !== "pro" && (
-            <Link href="/pricing">
+            <Link href={BILLING_URL}>
               <Button size="sm" variant="outline" className="gap-1.5 h-9 sm:h-8 text-[var(--color-primary)] border-[var(--color-primary)]/40" aria-label="Upgrade plan">
                 <Zap className="h-3.5 w-3.5" />
                 <span className="hidden min-[420px]:inline">Upgrade</span>
@@ -999,7 +1084,7 @@ export function OverviewClient({ data }: { data: OverviewData }) {
                 <CardTitle className="text-sm flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-[var(--color-primary)]" /> AI Insights
                 </CardTitle>
-                {(plan === "growth" || plan === "pro") && (
+                {aiEntitled && (
                   <Button variant="ghost" size="sm" onClick={loadInsights} disabled={insightsLoading} className="h-8 w-8 sm:h-6 sm:w-6 p-0" aria-label="Refresh AI insights">
                     {insightsLoading ? <Spinner size="sm" label="" /> : <RefreshCw className="h-3.5 w-3.5" />}
                   </Button>
@@ -1007,19 +1092,34 @@ export function OverviewClient({ data }: { data: OverviewData }) {
               </div>
             </CardHeader>
             <CardContent>
-              {plan !== "growth" && plan !== "pro" ? (
+              {insightsPlanLimit ? (
+                <PlanLimitNotice
+                  info={insightsPlanLimit}
+                  onDismiss={() => setInsightsPlanLimit(null)}
+                />
+              ) : aiEntitled === false ? (
                 <div className="flex flex-col items-center text-center gap-2 py-4">
                   <Sparkles className="h-7 w-7 text-[var(--color-border)]" />
-                  <p className="text-xs text-[var(--color-muted-foreground)]">Unlock AI analysis of your profit trends.</p>
+                  <p className="text-xs text-[var(--color-muted-foreground)]">
+                    AI Profit Insights are included on Growth and Pro. Unlock AI analysis of your profit trends.
+                  </p>
                   {canManageBilling && (
-                    <Link href="/pricing">
+                    <Link href={BILLING_URL}>
                       <Button size="sm" variant="outline" className="gap-1 text-xs h-8 sm:h-7">
-                        <Zap className="h-3 w-3" /> Upgrade
+                        <Zap className="h-3 w-3" /> Upgrade to Growth
                       </Button>
                     </Link>
                   )}
                 </div>
-              ) : insightsLoading && !insightsLoaded ? (
+              ) : insightsError ? (
+                <div className="flex flex-col items-center text-center gap-2 py-4">
+                  <AlertCircle className="h-7 w-7 text-[var(--color-border)]" />
+                  <p className="text-xs text-[var(--color-muted-foreground)]" role="alert">{insightsError}</p>
+                  <Button size="sm" variant="outline" onClick={loadInsights} disabled={insightsLoading} className="gap-1 text-xs h-8 sm:h-7">
+                    <RefreshCw className="h-3 w-3" /> Retry
+                  </Button>
+                </div>
+              ) : (insightsLoading || aiEntitled === null) && !insightsLoaded ? (
                 <div className="space-y-2">
                   {[1, 2].map((i) => <div key={i} className="h-14 rounded-lg bg-[var(--color-muted)] animate-pulse" />)}
                 </div>
@@ -1077,8 +1177,13 @@ export function OverviewClient({ data }: { data: OverviewData }) {
                       </div>
                     </div>
                     {s.syncStatus === "idle"    && <Badge variant="success"     className="text-xs flex-shrink-0">Synced</Badge>}
-                    {s.syncStatus === "syncActive" && <Badge variant="outline"     className="text-xs flex-shrink-0 animate-pulse">Syncing</Badge>}
-                    {s.syncStatus === "error"   && <Badge variant="destructive" className="text-xs flex-shrink-0">Error</Badge>}
+                    {(s.syncStatus === "syncing" || s.syncStatus === "syncActive") && <Badge variant="outline" className="text-xs flex-shrink-0 animate-pulse">Syncing</Badge>}
+                    {s.syncStatus === "paused_plan" && (
+                      <Link href={BILLING_URL} className="flex-shrink-0" title="Sync paused — over your plan's connected-store limit. Upgrade to resume.">
+                        <Badge variant="warning" className="text-xs">Paused — plan limit</Badge>
+                      </Link>
+                    )}
+                    {s.syncStatus === "error"   && <Badge variant="destructive" className="text-xs flex-shrink-0" title={s.syncError ?? undefined}>Error</Badge>}
                     {s.syncStatus === "never"   && <Badge variant="outline"     className="text-xs flex-shrink-0">Never synced</Badge>}
                   </div>
                 ))}
