@@ -14,6 +14,12 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { STORE_PLATFORMS } from "@/lib/store-platforms";
+import {
+  PlanLimitNotice,
+  parsePlanLimit,
+  planLimitFromErrorKey,
+  type PlanLimitInfo,
+} from "@/lib/plan-limit-client";
 
 type Phase2Platform = "walmart" | "tiktokshop" | "aliexpress" | "daraz" | "mercadolibre" | "bigcommerce";
 type Step = "choose" | "shopify" | "amazon" | "etsy" | "ebay" | "woocommerce" | Phase2Platform | "csv" | "done";
@@ -183,6 +189,10 @@ function OnboardingInner() {
   const [loading,   setLoading]   = useState(false);
   const [skipping,  setSkipping]  = useState(false);
   const [error,     setError]     = useState<string | null>(null);
+  // Plan-limit errors render as a persistent notice with an upgrade
+  // button, separate from the plain error banner.
+  const [planLimit, setPlanLimit] = useState<PlanLimitInfo | null>(null);
+  const clearError = () => { setError(null); setPlanLimit(null); };
   const [connectedShop, setConnectedShop] = useState<string>("");
   const [connectedPlatform, setConnectedPlatform] = useState<string>("");
 
@@ -275,8 +285,13 @@ function OnboardingInner() {
       setConnectedPlatform(connected);
       setStep("done");
     } else if (errKey) {
-      const msg = ERROR_MESSAGES[errKey] ?? `Connection failed (${errKey}). Please try again.`;
-      setError(msg);
+      const planInfo = planLimitFromErrorKey(errKey);
+      if (planInfo) {
+        setPlanLimit(planInfo);
+      } else {
+        const msg = ERROR_MESSAGES[errKey] ?? `Connection failed (${errKey}). Please try again.`;
+        setError(msg);
+      }
       setStep(
         platform && CONNECTABLE_PLATFORMS.includes(platform)
           ? (platform as Step)
@@ -332,7 +347,7 @@ function OnboardingInner() {
       return;
     }
     setLoading(true);
-    setError(null);
+    clearError();
     try {
       const res  = await fetch("/api/stores/shopify/auth", {
         method: "POST",
@@ -381,7 +396,7 @@ function OnboardingInner() {
 
   const connectAmazon = async () => {
     setLoading(true);
-    setError(null);
+    clearError();
     try {
       const res = await fetch("/api/stores/amazon/auth", {
         method: "POST",
@@ -424,7 +439,7 @@ function OnboardingInner() {
 
   const connectEtsy = async () => {
     setLoading(true);
-    setError(null);
+    clearError();
     try {
       const res  = await fetch("/api/stores/etsy/auth", { method: "POST" });
       const json = await res.json();
@@ -449,7 +464,7 @@ function OnboardingInner() {
 
   const connectEbay = async () => {
     setLoading(true);
-    setError(null);
+    clearError();
     try {
       const res  = await fetch("/api/stores/ebay/auth", {
         method: "POST",
@@ -484,7 +499,7 @@ function OnboardingInner() {
       return;
     }
     setLoading(true);
-    setError(null);
+    clearError();
     try {
       const res = await fetch("/api/stores/woocommerce/connect", {
         method: "POST",
@@ -497,7 +512,9 @@ function OnboardingInner() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(json.error ?? "Couldn't connect your WooCommerce store. Please try again.");
+        const planInfo = parsePlanLimit(res.status, json);
+        if (planInfo) setPlanLimit(planInfo);
+        else setError(json.error ?? "Couldn't connect your WooCommerce store. Please try again.");
         return;
       }
       setConnectedPlatform("woocommerce");
@@ -548,7 +565,7 @@ function OnboardingInner() {
     if (ui.bodyKey && choice) body[ui.bodyKey] = choice;
     if (platform === "walmart") Object.assign(body, walmartEntry);
     setLoading(true);
-    setError(null);
+    clearError();
     try {
       const res = await fetch(`/api/stores/${platform}/auth`, {
         method: "POST",
@@ -582,7 +599,7 @@ function OnboardingInner() {
     if (!csvFile)              { setError("Select a CSV file to upload.");  return; }
     if (!csvStoreName.trim())  { setError("Enter a store name.");           return; }
     setLoading(true);
-    setError(null);
+    clearError();
     try {
       const formData = new FormData();
       formData.append("file",      csvFile);
@@ -590,9 +607,12 @@ function OnboardingInner() {
       const res  = await fetch("/api/orders/import", { method: "POST", body: formData });
       const json = await res.json();
       if (!res.ok) {
-        setError(json.error ?? "Import failed.");
+        const info = parsePlanLimit(res.status, json);
+        if (info) setPlanLimit(info);
+        else setError(json.error ?? "Import failed.");
         return;
       }
+      if (json.planLimitSkipped > 0 && json.message) setError(json.message);
       setCsvStatus({ imported: json.imported, errors: json.errors });
       setStep("done");
     } catch {
@@ -621,7 +641,7 @@ function OnboardingInner() {
   const skipOnboarding = async () => {
     if (skipping) return;
     setSkipping(true);
-    setError(null);
+    clearError();
     try {
       const res = await fetch("/api/user", {
         method: "PATCH",
@@ -690,8 +710,12 @@ function OnboardingInner() {
 
         <div className="bg-[var(--color-card)] rounded-2xl border border-[var(--color-border)] p-6 sm:p-8 shadow-sm">
 
-          {/* Error banner */}
-          {error && (
+          {/* Error banner — plan limits get the persistent upgrade notice */}
+          {planLimit ? (
+            <div className="mb-5">
+              <PlanLimitNotice info={planLimit} onDismiss={() => setPlanLimit(null)} />
+            </div>
+          ) : error && (
             <div className="mb-5 flex items-start gap-3 rounded-lg bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 px-4 py-3 text-sm text-red-600 dark:text-red-400">
               <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
               <span>{error}</span>
@@ -720,7 +744,7 @@ function OnboardingInner() {
                       title={upcoming ? `${label} is coming soon` : undefined}
                       onClick={() => {
                         if (blocked) return;
-                        setPlatform(id); setStep(id as Step); setError(null);
+                        setPlatform(id); setStep(id as Step); clearError();
                       }}
                       className={cn(
                         "flex items-start gap-3 text-left p-4 rounded-xl border-2 transition-all",
@@ -775,7 +799,7 @@ function OnboardingInner() {
                   id="shop-domain"
                   placeholder="your-store.myshopify.com"
                   value={shopDomain}
-                  onChange={(e) => { setShopDomain(e.target.value); setError(null); }}
+                  onChange={(e) => { setShopDomain(e.target.value); clearError(); }}
                   onKeyDown={(e) => e.key === "Enter" && connectShopify()}
                   autoFocus
                 />
@@ -793,7 +817,7 @@ function OnboardingInner() {
                     ? <><Loader2 className="h-4 w-4 animate-spin" /> Redirecting to Shopify…</>
                     : <><ArrowRight className="h-4 w-4" /> Connect via OAuth</>}
                 </Button>
-                <Button variant="outline" onClick={() => { setStep("choose"); setError(null); }}>
+                <Button variant="outline" onClick={() => { setStep("choose"); clearError(); }}>
                   <ArrowLeft className="h-4 w-4" />
                 </Button>
               </div>
@@ -835,7 +859,7 @@ function OnboardingInner() {
                       setAmazonMarketplaceId(
                         AMAZON_MARKETPLACES.find((m) => m.region === region)?.id ?? ""
                       );
-                      setError(null);
+                      clearError();
                     }}
                     className="flex h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-sm text-[var(--color-foreground)]"
                   >
@@ -851,7 +875,7 @@ function OnboardingInner() {
                   <select
                     id="amazon-marketplace"
                     value={amazonMarketplaceId}
-                    onChange={(e) => { setAmazonMarketplaceId(e.target.value); setError(null); }}
+                    onChange={(e) => { setAmazonMarketplaceId(e.target.value); clearError(); }}
                     className="flex h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-sm text-[var(--color-foreground)]"
                   >
                     {AMAZON_MARKETPLACES.filter((m) => m.region === amazonRegion).map((m) => (
@@ -870,7 +894,7 @@ function OnboardingInner() {
                     ? <><Loader2 className="h-4 w-4 animate-spin" /> Redirecting to Seller Central…</>
                     : <><ArrowRight className="h-4 w-4" /> Connect via Seller Central</>}
                 </Button>
-                <Button variant="outline" onClick={() => { setStep("choose"); setError(null); }}>
+                <Button variant="outline" onClick={() => { setStep("choose"); clearError(); }}>
                   <ArrowLeft className="h-4 w-4" />
                 </Button>
               </div>
@@ -906,7 +930,7 @@ function OnboardingInner() {
                     ? <><Loader2 className="h-4 w-4 animate-spin" /> Redirecting to Etsy…</>
                     : <><ArrowRight className="h-4 w-4" /> Connect Etsy via OAuth</>}
                 </Button>
-                <Button variant="outline" onClick={() => { setStep("choose"); setError(null); }}>
+                <Button variant="outline" onClick={() => { setStep("choose"); clearError(); }}>
                   <ArrowLeft className="h-4 w-4" />
                 </Button>
               </div>
@@ -925,7 +949,7 @@ function OnboardingInner() {
                 <select
                   id="ebay-marketplace"
                   value={ebayMarketplace}
-                  onChange={(e) => { setEbayMarketplace(e.target.value); setError(null); }}
+                  onChange={(e) => { setEbayMarketplace(e.target.value); clearError(); }}
                   className="flex h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-sm text-[var(--color-foreground)]"
                 >
                   {EBAY_MARKETPLACES.map((m) => (
@@ -942,7 +966,7 @@ function OnboardingInner() {
                     ? <><Loader2 className="h-4 w-4 animate-spin" /> Redirecting to eBay…</>
                     : <><ArrowRight className="h-4 w-4" /> Connect via eBay OAuth</>}
                 </Button>
-                <Button variant="outline" onClick={() => { setStep("choose"); setError(null); }}>
+                <Button variant="outline" onClick={() => { setStep("choose"); clearError(); }}>
                   <ArrowLeft className="h-4 w-4" />
                 </Button>
               </div>
@@ -964,7 +988,7 @@ function OnboardingInner() {
                   id="woo-store-url"
                   placeholder="https://yourstore.com"
                   value={wooStoreUrl}
-                  onChange={(e) => { setWooStoreUrl(e.target.value); setError(null); }}
+                  onChange={(e) => { setWooStoreUrl(e.target.value); clearError(); }}
                   autoFocus
                 />
               </div>
@@ -976,7 +1000,7 @@ function OnboardingInner() {
                   type="password"
                   autoComplete="off"
                   value={wooConsumerKey}
-                  onChange={(e) => { setWooConsumerKey(e.target.value); setError(null); }}
+                  onChange={(e) => { setWooConsumerKey(e.target.value); clearError(); }}
                 />
               </div>
               <div className="space-y-1.5">
@@ -987,7 +1011,7 @@ function OnboardingInner() {
                   type="password"
                   autoComplete="off"
                   value={wooConsumerSecret}
-                  onChange={(e) => { setWooConsumerSecret(e.target.value); setError(null); }}
+                  onChange={(e) => { setWooConsumerSecret(e.target.value); clearError(); }}
                   onKeyDown={(e) => e.key === "Enter" && connectWooCommerce()}
                 />
                 <p className="text-xs text-[var(--color-muted-foreground)]">
@@ -1004,7 +1028,7 @@ function OnboardingInner() {
                     ? <><Loader2 className="h-4 w-4 animate-spin" /> Checking your keys…</>
                     : <><ArrowRight className="h-4 w-4" /> Connect WooCommerce</>}
                 </Button>
-                <Button variant="outline" onClick={() => { setStep("choose"); setError(null); }}>
+                <Button variant="outline" onClick={() => { setStep("choose"); clearError(); }}>
                   <ArrowLeft className="h-4 w-4" />
                 </Button>
               </div>
@@ -1040,7 +1064,7 @@ function OnboardingInner() {
                       value={phase2Choice[platform] ?? ui.defaultChoice ?? ""}
                       onChange={(e) => {
                         setPhase2Choice((prev) => ({ ...prev, [platform]: e.target.value }));
-                        setError(null);
+                        clearError();
                       }}
                       className="flex h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-sm text-[var(--color-foreground)]"
                     >
@@ -1060,7 +1084,7 @@ function OnboardingInner() {
                       ? <><Loader2 className="h-4 w-4 animate-spin" /> Redirecting to {label}…</>
                       : <><ArrowRight className="h-4 w-4" /> Connect {label} via OAuth</>}
                   </Button>
-                  <Button variant="outline" onClick={() => { setStep("choose"); setError(null); }}>
+                  <Button variant="outline" onClick={() => { setStep("choose"); clearError(); }}>
                     <ArrowLeft className="h-4 w-4" />
                   </Button>
                 </div>
@@ -1108,7 +1132,7 @@ function OnboardingInner() {
                     ? <><Loader2 className="h-4 w-4 animate-spin" /> Importing…</>
                     : <><Upload className="h-4 w-4" /> Import Orders</>}
                 </Button>
-                <Button variant="outline" onClick={() => { setStep("choose"); setError(null); }}>
+                <Button variant="outline" onClick={() => { setStep("choose"); clearError(); }}>
                   <ArrowLeft className="h-4 w-4" />
                 </Button>
               </div>
@@ -1164,7 +1188,7 @@ function OnboardingInner() {
                     setCsvStatus(null);
                     setConnectedShop("");
                     setConnectedPlatform("");
-                    setError(null);
+                    clearError();
                   }}
                 >
                   Connect Another Store
