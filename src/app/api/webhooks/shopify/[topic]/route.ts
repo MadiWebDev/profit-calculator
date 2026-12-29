@@ -25,7 +25,13 @@ import { connectDB } from "@/lib/db";
 import StoreModel from "@/models/Store";
 import OrderModel from "@/models/Order";
 import ProductModel from "@/models/Product";
-import { upsertShopifyOrder, type ShopifyOrder } from "@/lib/sync/shopify";
+import {
+  mapShopifyStatus,
+  upsertShopifyOrder,
+  type ShopifyOrder,
+} from "@/lib/sync/shopify";
+import { getEffectivePlan, getStoreSyncAllowance } from "@/lib/entitlements";
+import { OrderCapTracker } from "@/lib/order-cap";
 import { claimWebhookEvent, finishWebhookEvent } from "@/lib/webhook-dedup";
 import { compileCustomerDataExport } from "@/lib/gdpr-export";
 import { sendGdprExportEmail } from "@/lib/email";
@@ -212,6 +218,49 @@ export async function POST(req: Request, { params }: RouteParams) {
         if (!store) {
           logger.warn("shopify order webhook: unknown store", { shopDomain });
           break;
+        }
+        // Plan gate (Wave B2): updates to existing orders always
+        // apply; a NEW order is skipped when the store is paused by
+        // plan, or when its orderDate month is at the order cap
+        // (cancelled orders never count). Skipping is a processed
+        // delivery (200, no retry storm) — a later sync after an
+        // upgrade backfills it.
+        {
+          const teamId = (store.teamId as mongoose.Types.ObjectId).toString();
+          const externalId = String((payload as { id?: number }).id ?? "");
+          const existing = externalId
+            ? await OrderModel.exists({
+                teamId: store.teamId,
+                storeId: store._id,
+                externalId,
+              })
+            : null;
+          if (!existing) {
+            const allowance = await getStoreSyncAllowance(teamId);
+            if (allowance.pausedStoreIds.has(store._id.toString())) {
+              logger.info("shopify order webhook skipped: store paused by plan", { topic });
+              break;
+            }
+            const p = payload as {
+              created_at?: string;
+              cancelled_at?: string | null;
+              financial_status?: string;
+            };
+            const status = p.cancelled_at
+              ? "cancelled"
+              : mapShopifyStatus(p.financial_status ?? "");
+            if (status !== "cancelled") {
+              const effective = await getEffectivePlan(teamId);
+              const tracker = await OrderCapTracker.forTeam(
+                teamId,
+                effective.limits.ordersPerMonth
+              );
+              if (!tracker.tryConsume(new Date(p.created_at ?? ""), false)) {
+                logger.info("shopify order webhook skipped: monthly order cap", { topic });
+                break;
+              }
+            }
+          }
         }
         await upsertShopifyOrder(
           payload as unknown as ShopifyOrder,

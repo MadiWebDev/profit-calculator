@@ -11,8 +11,9 @@
  *  - Paginated via the Link header; 429/Retry-After + call-limit backoff.
  *  - Idempotent: orders are upserted by the unique (teamId, storeId, externalId)
  *    index — safe to run twice.
- *  - Plan caps: pass { orderCap } to stop importing at the cap; orders beyond
- *    the cap are counted, not deleted (flagged via result.overLimit).
+ *  - Plan caps: enforced in-module via plan-guard (effective plan limit
+ *    unless { orderCap } overrides); over-cap new orders are counted in
+ *    result.overLimit, never deleted, and hold the watermark.
  */
 
 import mongoose from "mongoose";
@@ -36,6 +37,13 @@ import {
 // Shared sync contract lives in ./types; re-exported for existing imports.
 export type { SyncOptions, SyncResult } from "@/lib/sync/types";
 import type { SyncOptions, SyncResult } from "@/lib/sync/types";
+import {
+  admitOrder,
+  pauseStoreIfPlanPaused,
+  pausedStoreResult,
+  planSyncOutcome,
+  resolveOrderCapTracker,
+} from "@/lib/sync/plan-guard";
 
 const DEFAULT_MAX_PAGES = 40; // 40 × 250 = 10k orders per run max
 
@@ -140,6 +148,9 @@ export async function syncShopifyStore(
     isActive: true,
   });
   if (!store) throw new Error("Store not found");
+  if (await pauseStoreIfPlanPaused(storeId, teamId, "shopify")) {
+    return pausedStoreResult(storeId, !!(options.since ?? store.lastSyncAt));
+  }
 
   const accessToken = safeDecrypt(store.accessToken);
   if (!accessToken) {
@@ -203,19 +214,8 @@ export async function syncShopifyStore(
     let page: string | null =
       `${adminRestBase(store.domain!)}/orders.json?${params.toString()}`;
     const maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
-    const orderCap = options.orderCap ?? -1;
-
-    // For cap enforcement we need the current monthly count once
-    let monthlyCount = 0;
-    if (orderCap > 0) {
-      const startOfMonth = new Date();
-      startOfMonth.setDate(1);
-      startOfMonth.setHours(0, 0, 0, 0);
-      monthlyCount = await OrderModel.countDocuments({
-        teamId: store.teamId,
-        orderDate: { $gte: startOfMonth },
-      });
-    }
+  
+    const tracker = await resolveOrderCapTracker(teamId, options);
 
     // COGS fallback (Phase 2): Shopify variant "cost per item" via GraphQL,
     // merged over any merchant-entered variant COGS already in the DB.
@@ -239,6 +239,7 @@ export async function syncShopifyStore(
       }
     }
 
+    let truncated = false;
     while (page && result.pages < maxPages) {
       const res = await shopifyFetch(page, accessToken);
       result.pages++;
@@ -247,12 +248,19 @@ export async function syncShopifyStore(
       const orders = data.orders ?? [];
 
       for (const order of orders) {
-        // Plan cap: stop importing new orders, count the rest as overLimit
-        if (orderCap > 0 && monthlyCount >= orderCap) {
-          result.overLimit++;
-          continue;
-        }
         try {
+          // Existence-aware cap: updates/cancelled always import;
+          // new non-cancelled orders consume their orderDate month.
+          const admitted = await admitOrder(tracker, {
+            teamId,
+            storeId,
+            externalId: String(order.id),
+            orderDate: new Date(order.created_at),
+            status: order.cancelled_at
+              ? "cancelled"
+              : mapShopifyStatus(order.financial_status),
+          });
+          if (!admitted) continue;
           await upsertShopifyOrder(
             order,
             store._id.toString(),
@@ -261,7 +269,6 @@ export async function syncShopifyStore(
             cogsByVariant
           );
           result.synced++;
-          if (orderCap > 0) monthlyCount++;
         } catch (e) {
           result.skipped++;
           logger.warn("shopify order upsert failed", { orderId: order.id }, toLogError(e));
@@ -277,19 +284,23 @@ export async function syncShopifyStore(
 
       const links = parseLinkHeader(res.headers.get("link"));
       page = links.next ?? null;
+      if (page && result.pages >= maxPages) truncated = true;
     }
 
     const totalOrders = await OrderModel.countDocuments({
       teamId: store.teamId,
       storeId: store._id,
     });
+    const outcome = planSyncOutcome(tracker, { truncated });
+    result.overLimit = outcome.overLimit;
     await StoreModel.findByIdAndUpdate(storeId, {
-      syncStatus: "idle",
-      lastSyncAt: new Date(),
+      syncStatus: outcome.syncStatus,
+      // Watermark holds past cap-skipped/truncated orders (plan-guard).
+      ...(outcome.advanceWatermark ? { lastSyncAt: new Date() } : {}),
       ordersCount: totalOrders,
       syncPages: result.pages,
       syncSyncedCount: result.synced,
-      syncError: null,
+      syncError: outcome.syncError,
     });
 
     logger.info("shopify sync complete", {

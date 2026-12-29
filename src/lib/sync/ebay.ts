@@ -35,6 +35,13 @@ import {
 } from "@/lib/ebay";
 import { upsertNormalizedOrder } from "@/lib/sync/order-upsert";
 import type { SyncOptions, SyncResult } from "@/lib/sync/types";
+import {
+  admitOrder,
+  pauseStoreIfPlanPaused,
+  pausedStoreResult,
+  planSyncOutcome,
+  resolveOrderCapTracker,
+} from "@/lib/sync/plan-guard";
 
 const DEFAULT_MAX_PAGES = 50; // 50 × 200 = 10k orders per run max
 const BACKFILL_DAYS = 365;
@@ -62,6 +69,9 @@ export async function syncEbayStore(
     isActive: true,
   });
   if (!store) throw new Error("Store not found");
+  if (await pauseStoreIfPlanPaused(storeId, teamId, "ebay")) {
+    return pausedStoreResult(storeId, !!(options.since ?? store.lastSyncAt));
+  }
 
   const marketplaceId = store.marketplaceId ?? DEFAULT_EBAY_MARKETPLACE;
   const watermark = new Date(); // captured before fetching, see header
@@ -110,17 +120,7 @@ export async function syncEbayStore(
       logger.warn("ebay cogs map from DB failed (continuing with 0 COGS)", {}, toLogError(e));
     }
 
-    const orderCap = options.orderCap ?? -1;
-    let monthlyCount = 0;
-    if (orderCap > 0) {
-      const startOfMonth = new Date();
-      startOfMonth.setDate(1);
-      startOfMonth.setHours(0, 0, 0, 0);
-      monthlyCount = await OrderModel.countDocuments({
-        teamId: store.teamId,
-        orderDate: { $gte: startOfMonth },
-      });
-    }
+    const tracker = await resolveOrderCapTracker(teamId, options);
 
     const filter = incremental
       ? `lastmodifieddate:[${iso(since!)}..]`
@@ -132,12 +132,11 @@ export async function syncEbayStore(
     })) {
       result.pages++;
       for (const order of page.orders) {
-        if (orderCap > 0 && monthlyCount >= orderCap) {
-          result.overLimit++;
-          continue;
-        }
         try {
           const mapped = mapEbayOrder(order, cogsBySku, store.currency ?? "USD");
+          if (!(await admitOrder(tracker, { teamId, storeId, ...mapped }))) {
+            continue;
+          }
           await upsertNormalizedOrder({
             teamId,
             storeId,
@@ -148,7 +147,6 @@ export async function syncEbayStore(
             // merge below owns fees; undefined preserves stored fees.
           });
           result.synced++;
-          if (orderCap > 0) monthlyCount++;
         } catch (e) {
           result.skipped++;
           logger.warn("ebay order upsert failed", { orderId: order.orderId }, toLogError(e));
@@ -219,13 +217,18 @@ export async function syncEbayStore(
       teamId: store.teamId,
       storeId: store._id,
     });
+    const outcome = planSyncOutcome(tracker, {
+      truncated: result.pages >= (options.maxPages ?? DEFAULT_MAX_PAGES),
+      note: feeNote,
+    });
+    result.overLimit = outcome.overLimit;
     await StoreModel.findByIdAndUpdate(storeId, {
-      syncStatus: "idle",
-      lastSyncAt: watermark,
+      syncStatus: outcome.syncStatus,
+      ...(outcome.advanceWatermark ? { lastSyncAt: watermark } : {}),
       ordersCount: totalOrders,
       syncPages: result.pages,
       syncSyncedCount: result.synced,
-      syncError: feeNote,
+      syncError: outcome.syncError,
     });
 
     logger.info("ebay sync complete", {

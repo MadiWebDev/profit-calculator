@@ -12,7 +12,11 @@
 export interface SyncOptions {
   /** Import orders updated on/after this date (defaults to incremental). */
   since?: Date;
-  /** Stop importing new orders once the team's monthly total reaches this. -1 = unlimited. */
+  /**
+   * Orders-per-month cap override (-1 = unlimited). When omitted the
+   * sync module resolves the team's effective plan limit itself —
+   * omitting it never means uncapped (see ./plan-guard.ts).
+   */
   orderCap?: number;
   /** Max pages to fetch per run (safety bound for cron). */
   maxPages?: number;
@@ -25,6 +29,8 @@ export interface SyncResult {
   overLimit: number; // orders seen but not imported because of the plan cap
   pages: number;
   incremental: boolean;
+  /** True when the store is paused by the plan store allowance and nothing synced. */
+  pausedPlan?: boolean;
 }
 
 /** Canonical order status every platform status maps onto (Order.status enum). */

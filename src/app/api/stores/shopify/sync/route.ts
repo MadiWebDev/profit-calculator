@@ -2,7 +2,15 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/api-helpers";
 import { parseBody, fail, objectIdString, toObjectId } from "@/lib/validation";
-import { checkEntitlement } from "@/lib/entitlements";
+import {
+  EntitlementError,
+  entitlementResponse,
+  getEffectivePlan,
+  getStoreSyncAllowance,
+  getUsage,
+  suggestUpgrade,
+} from "@/lib/entitlements";
+import { PAUSED_STORE_SYNC_MESSAGE } from "@/lib/sync/plan-guard";
 import { connectDB } from "@/lib/db";
 import StoreModel from "@/models/Store";
 import { syncShopifyStore } from "@/lib/sync/shopify";
@@ -47,15 +55,39 @@ export async function POST(req: Request) {
     return fail("Store not found", 404, "STORE_NOT_FOUND");
   }
 
-  // Plan limit: monthly orders — sync stops at the cap, flagging overLimit
-  // orders instead of deleting them.
-  const ent = await checkEntitlement(session.teamId, "orders.import", { count: 0 });
-  if ("response" in ent) return ent.response;
+  // Paused-by-plan store: honest 402 instead of a sync that imports
+  // nothing.
+  const allowance = await getStoreSyncAllowance(session.teamId);
+  if (allowance.pausedStoreIds.has(storeId)) {
+    await StoreModel.findByIdAndUpdate(storeId, {
+      syncStatus: "paused_plan",
+      syncError: PAUSED_STORE_SYNC_MESSAGE,
+    });
+    const [usage, effective] = await Promise.all([
+      getUsage(session.teamId),
+      getEffectivePlan(session.teamId),
+    ]);
+    const r = entitlementResponse(
+      new EntitlementError({
+        code: "PLAN_LIMIT",
+        action: "stores.connect",
+        limit: allowance.limit,
+        used: usage.stores,
+        upgradeTo: suggestUpgrade("stores", usage.stores),
+        message: PAUSED_STORE_SYNC_MESSAGE,
+        plan: effective.plan,
+        planSource: effective.source,
+      })
+    );
+    return NextResponse.json(r.body, { status: r.status });
+  }
 
+  // No orders gate: the module's OrderCapTracker enforces the cap per
+  // orderDate month; over-limit current-month usage still syncs
+  // updates and months with room, flagging overLimit orders.
   try {
     const result = await syncShopifyStore(storeId, session.teamId, {
       since: since ? new Date(since) : undefined,
-      orderCap: ent.effective.limits.ordersPerMonth,
     });
 
     try {
@@ -71,12 +103,24 @@ export async function POST(req: Request) {
       logger.warn("audit log failed (non-fatal)", {}, toLogError(e));
     }
 
+    const [usage, effective] = await Promise.all([
+      getUsage(session.teamId),
+      getEffectivePlan(session.teamId),
+    ]);
+    const ordersLimit = effective.limits.ordersPerMonth;
     return NextResponse.json({
       synced: result.synced,
       skipped: result.skipped,
       overLimit: result.overLimit,
       pages: result.pages,
       incremental: result.incremental,
+      pausedPlan: result.pausedPlan ?? false,
+      orders: {
+        used: usage.ordersThisMonth,
+        limit: ordersLimit,
+        overLimit:
+          ordersLimit !== -1 && usage.ordersThisMonth >= ordersLimit,
+      },
     });
   } catch (e) {
     logger.error("manual shopify sync failed", toLogError(e), { storeId });

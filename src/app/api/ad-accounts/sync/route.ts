@@ -11,6 +11,14 @@ import { syncGoogleAdSpend } from "@/lib/sync/google-ads";
 import { syncPinterestAdSpend } from "@/lib/sync/pinterest-ads";
 import { syncSnapchatAdSpend } from "@/lib/sync/snapchat-ads";
 import { logger, toLogError } from "@/lib/logger";
+import {
+  EntitlementError,
+  entitlementResponse,
+  getAdSyncAllowance,
+  getEffectivePlan,
+  getUsage,
+  suggestUpgrade,
+} from "@/lib/entitlements";
 import { z } from "zod";
 
 const SyncBodySchema = z
@@ -66,6 +74,13 @@ export async function POST(req: NextRequest) {
   const teamId = session.teamId;
   const accountId = adAccount._id.toString();
 
+  // Only platforms inside the plan allowance sync; excess platforms
+  // (downgrade/trial-end) are paused-by-plan and reported honestly.
+  const allowance = await getAdSyncAllowance(teamId);
+  if (allowance.pausedPlatforms.has(adAccount.platform)) {
+    return pausedPlatformResponse(teamId, adAccount.platform);
+  }
+
   after(
     (async () => {
       try {
@@ -76,5 +91,45 @@ export async function POST(req: NextRequest) {
     })()
   );
 
-  return NextResponse.json({ ok: true, status: "started" }, { status: 202 });
+  return NextResponse.json(
+    {
+      ok: true,
+      status: "started",
+      platform: adAccount.platform,
+      pausedPlatforms: [...allowance.pausedPlatforms],
+    },
+    { status: 202 }
+  );
+}
+
+/** 402 PLAN_LIMIT body for a paused-by-plan ad platform. */
+async function pausedPlatformResponse(teamId: string, platform: string) {
+  const [allowance, usage, effective] = await Promise.all([
+    getAdSyncAllowance(teamId),
+    getUsage(teamId),
+    getEffectivePlan(teamId),
+  ]);
+  const message = `Ad platform paused by plan limit — upgrade to resume syncing ${platform}.`;
+  const r = entitlementResponse(
+    new EntitlementError({
+      code: "PLAN_LIMIT",
+      action: "adplatforms.connect",
+      limit: allowance.limit,
+      used: usage.adPlatforms,
+      // Need-based: smallest plan covering every connected platform.
+      upgradeTo: suggestUpgrade("adPlatforms", usage.adPlatforms),
+      message,
+      plan: effective.plan,
+      planSource: effective.source,
+    })
+  );
+  return NextResponse.json(
+    {
+      ...r.body,
+      platform,
+      pausedPlatforms: [...allowance.pausedPlatforms],
+      allowedPlatforms: [...allowance.allowedPlatforms],
+    },
+    { status: r.status }
+  );
 }
