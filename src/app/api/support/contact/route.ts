@@ -10,7 +10,9 @@ import {
   buildSupportEmailHtml,
   isHoneypotFilled,
   validateSupportSubmission,
+  type SupportPlanTag,
 } from "@/lib/support";
+import { planDisplayName } from "@/lib/plan-copy";
 
 /**
  * POST /api/support/contact — public Help Center contact form.
@@ -22,6 +24,12 @@ import {
  * 5. Best-effort: email it to the support inbox via Resend. Email
  *    failure never loses the message: it stays stored with emailSent
  *    false, and the route still answers 201.
+ *
+ * Signed-in senders are tagged with their effective plan; Pro requests
+ * are tagged priority (subject prefix + email body) — that tag is the
+ * "Priority email support" plan copy promises. The SupportMessage model
+ * has no plan/priority field, so the tag travels with the email rather
+ * than a stored field.
  */
 export async function POST(req: Request) {
   const rl = await Promise.resolve(
@@ -59,11 +67,27 @@ export async function POST(req: Request) {
   // Attach the sender's account when they are signed in — helps support
   // look up the store, but the form works logged out too.
   let userId: string | undefined;
+  let teamId: string | undefined;
   try {
     const session = await auth();
     if (session?.user?.id) userId = session.user.id;
+    if (session?.user?.teamId) teamId = session.user.teamId;
   } catch {
     // Logged-out senders have no session; the message is still recorded.
+  }
+
+  // Effective plan (not the possibly stale JWT plan) decides the tag.
+  // Failure to resolve it never blocks the message — it just goes untagged.
+  const tag: SupportPlanTag = {};
+  if (teamId) {
+    try {
+      const { getEffectivePlan } = await import("@/lib/entitlements");
+      const effective = await getEffectivePlan(teamId);
+      tag.plan = planDisplayName(effective.plan);
+      tag.priority = effective.plan === "pro";
+    } catch (e) {
+      logger.warn("[support/contact] plan lookup failed — message untagged", e instanceof Error ? e : undefined);
+    }
   }
 
   try {
@@ -92,8 +116,8 @@ export async function POST(req: Request) {
     const { sendSupportMessageEmail } = await import("@/lib/email");
     await sendSupportMessageEmail(
       SUPPORT_EMAIL,
-      `[Support] ${SUPPORT_TOPIC_LABELS[data.topic]} — ${data.name}`,
-      buildSupportEmailHtml(data),
+      `[Support${tag.priority ? " · PRIORITY" : ""}]${tag.plan ? ` [${tag.plan}]` : ""} ${SUPPORT_TOPIC_LABELS[data.topic]} — ${data.name}`,
+      buildSupportEmailHtml(data, tag),
     );
     emailSent = true;
     await SupportMessageModel.updateOne({ _id: created._id }, { emailSent: true });
@@ -103,5 +127,8 @@ export async function POST(req: Request) {
     logger.warn("[support/contact] email delivery failed — message stored only", e instanceof Error ? e : undefined);
   }
 
-  return NextResponse.json({ ok: true, id: String(created._id), emailSent }, { status: 201 });
+  return NextResponse.json(
+    { ok: true, id: String(created._id), emailSent, ...(tag.plan ? { plan: tag.plan, priority: !!tag.priority } : {}) },
+    { status: 201 },
+  );
 }

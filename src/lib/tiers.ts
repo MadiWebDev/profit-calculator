@@ -12,6 +12,7 @@
  */
 
 import { logger } from "@/lib/logger";
+import { planDisplayName, planFeatureStrings } from "@/lib/plan-copy";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -45,16 +46,11 @@ export function getTiers(): Tier[] {
   _tiers = [
     {
       id:          "starter",
-      name:        "Starter",
+      name:        planDisplayName("starter") as Tier["name"],
       description: "Perfect for side-hustlers and early-stage stores.",
-      features: [
-        "100 orders / month",
-        "1 store",
-        "1 ad platform",
-        "CSV import",
-        "No team members",
-        "Email support",
-      ],
+      // Generated from PLAN_LIMITS (src/lib/plan-copy.ts) — never hand-write
+      // plan numbers or feature claims here.
+      features:    planFeatureStrings("starter"),
       priceId: {
         month:      process.env.NEXT_PUBLIC_PADDLE_STARTER_MONTHLY_PRICE_ID    ?? "",
         quarter:    process.env.NEXT_PUBLIC_PADDLE_STARTER_QUARTERLY_PRICE_ID  ?? "",
@@ -64,17 +60,9 @@ export function getTiers(): Tier[] {
     },
     {
       id:          "growth",
-      name:        "Growth",
+      name:        planDisplayName("growth") as Tier["name"],
       description: "For growing stores ready for real profit insights.",
-      features: [
-        "1,000 orders / month",
-        "2 stores",
-        "3 ad platforms",
-        "AI insights (weekly digest)",
-        "PDF reports",
-        "Slack alerts",
-        "1 team member",
-      ],
+      features:    planFeatureStrings("growth"),
       priceId: {
         month:      process.env.NEXT_PUBLIC_PADDLE_GROWTH_MONTHLY_PRICE_ID    ?? "",
         quarter:    process.env.NEXT_PUBLIC_PADDLE_GROWTH_QUARTERLY_PRICE_ID  ?? "",
@@ -85,17 +73,9 @@ export function getTiers(): Tier[] {
     },
     {
       id:          "pro",
-      name:        "Pro",
+      name:        planDisplayName("pro") as Tier["name"],
       description: "For scaling brands with no limits.",
-      features: [
-        "Unlimited orders",
-        "Unlimited stores",
-        "All ad platforms",
-        "Real-time AI insights",
-        "Public API",
-        "Priority chat support",
-        "5 team members",
-      ],
+      features:    planFeatureStrings("pro"),
       priceId: {
         month:      process.env.NEXT_PUBLIC_PADDLE_PRO_MONTHLY_PRICE_ID    ?? "",
         quarter:    process.env.NEXT_PUBLIC_PADDLE_PRO_QUARTERLY_PRICE_ID  ?? "",

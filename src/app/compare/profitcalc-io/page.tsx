@@ -3,6 +3,7 @@ import { Check, X, ArrowRight, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { buildMetadata } from "@/lib/seo";
+import { discountLabel } from "@/lib/plan-copy";
 
 export const metadata = buildMetadata({
   title: "GetProfitCalc vs TrueProfit",
@@ -24,11 +25,10 @@ const ROWS: CompRow[] = [
   { category: "Pricing", feature: "Starting price",                   us: "$3/month",         them: "$35–$49/month" },
   { category: "Pricing", feature: "Free trial (no credit card)",       us: true,               them: false,             note: "Most require Shopify billing approval" },
   { category: "Pricing", feature: "Unlimited-order plan price",        us: "$29/month",        them: "$249/month",       note: "BeProfit Plus; TrueProfit's top plan is $200/mo for 3,500 orders, not unlimited" },
-  { category: "Pricing", feature: "Annual discount",                   us: "20%",              them: "Varies" },
+  { category: "Pricing", feature: "Annual discount",                   us: discountLabel("annual"), them: "Varies" },
 
   // Integrations
   { category: "Integrations", feature: "Shopify",                     us: true,               them: true },
-  { category: "Integrations", feature: "CSV import",                 us: true,               them: false },
   { category: "Integrations", feature: "Shopify webhooks",                        us: true,               them: false },
   { category: "Integrations", feature: "CSV import (any platform)",   us: true,               them: false },
   { category: "Integrations", feature: "Meta Ads",                    us: true,               them: true },
@@ -39,11 +39,11 @@ const ROWS: CompRow[] = [
   { category: "Features", feature: "Order-level true net profit",      us: true,               them: true },
   { category: "Features", feature: "Product/SKU-level margins",        us: true,               them: true },
   { category: "Features", feature: "Ad creative–level profit",         us: true,               them: "Campaign only" },
-  { category: "Features", feature: "AI profit insights",               us: true,               them: false },
+  { category: "Features", feature: "AI profit insights",               us: "Growth + Pro",     them: false },
   { category: "Features", feature: "What-if pricing simulator",        us: true,               them: false },
   { category: "Features", feature: "Profit goal + email alerts",       us: true,               them: false },
   { category: "Features", feature: "Tax set-aside estimator",          us: true,               them: false },
-  { category: "Features", feature: "CSV / PDF reports",                us: true,               them: "Some plans" },
+  { category: "Features", feature: "CSV / PDF reports",                us: "CSV all plans; PDF Growth + Pro", them: "Some plans" },
   { category: "Features", feature: "Free calculators hub",             us: true,               them: false },
 
   // Team & Access
