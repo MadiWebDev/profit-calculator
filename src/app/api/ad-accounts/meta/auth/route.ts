@@ -59,8 +59,24 @@ export async function GET() {
   const teamId = (session.user as { teamId?: string }).teamId ?? session.user.id;
 
   const { checkEntitlement } = await import("@/lib/entitlements");
-  const ent = await checkEntitlement(teamId, "adplatforms.connect");
-  if ("response" in ent) {
+  // Platform-unit cap (Wave B2): if this platform is already active,
+  // this start is a reconnect/token refresh and consumes no new slot,
+  // so it stays allowed even at the limit. The callback re-checks.
+  const { connectDB } = await import("@/lib/db");
+  const { default: AdAccountModel } = await import("@/models/AdAccount");
+  const mongoose = (await import("mongoose")).default;
+  await connectDB();
+  const hasActivePlatform = mongoose.Types.ObjectId.isValid(teamId)
+    ? await AdAccountModel.exists({
+        teamId: new mongoose.Types.ObjectId(teamId),
+        platform: "meta",
+        isActive: true,
+      })
+    : null;
+  const ent = hasActivePlatform
+    ? null
+    : await checkEntitlement(teamId, "adplatforms.connect", { count: 1 });
+  if (ent && "response" in ent) {
     return NextResponse.redirect(new URL("/dashboard/settings?tab=ad-accounts&error=plan_limit", SITE_URL));
   }
 
@@ -101,8 +117,24 @@ export async function POST() {
 
   // Plan limit: ad platforms
   const { checkEntitlement } = await import("@/lib/entitlements");
-  const ent = await checkEntitlement(teamId, "adplatforms.connect");
-  if ("response" in ent) {
+  // Platform-unit cap (Wave B2): if this platform is already active,
+  // this start is a reconnect/token refresh and consumes no new slot,
+  // so it stays allowed even at the limit. The callback re-checks.
+  const { connectDB } = await import("@/lib/db");
+  const { default: AdAccountModel } = await import("@/models/AdAccount");
+  const mongoose = (await import("mongoose")).default;
+  await connectDB();
+  const hasActivePlatform = mongoose.Types.ObjectId.isValid(teamId)
+    ? await AdAccountModel.exists({
+        teamId: new mongoose.Types.ObjectId(teamId),
+        platform: "meta",
+        isActive: true,
+      })
+    : null;
+  const ent = hasActivePlatform
+    ? null
+    : await checkEntitlement(teamId, "adplatforms.connect", { count: 1 });
+  if (ent && "response" in ent) {
     return NextResponse.json({
       oauthUrl: null,
       message: "Ad platform limit reached for your plan. Please upgrade to connect more ad platforms.",

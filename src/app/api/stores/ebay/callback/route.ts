@@ -87,25 +87,32 @@ export async function GET(req: NextRequest) {
   }
 
   // ── Entitlement (new store only; reconnects are never blocked) ─────
-  await connectDB();
   const teamOid = new mongoose.Types.ObjectId(teamId);
-  const existing = await StoreModel.findOne({
-    teamId: teamOid,
-    platform: "ebay",
-    externalShopId: identity.userId,
-  })
-    .select("_id")
-    .lean();
-  if (!existing) {
-    try {
+  try {
+    await connectDB();
+    const existing = await StoreModel.findOne({
+      teamId: teamOid,
+      platform: "ebay",
+      externalShopId: identity.userId,
+      // Only an ACTIVE row is an exempt reconnect; reactivating an
+      // inactive store consumes a slot like a new connect.
+      isActive: true,
+    })
+      .select("_id")
+      .lean();
+    if (!existing) {
       const ent = await checkEntitlement(teamId, "stores.connect");
       if ("response" in ent) {
         logger.warn("[eBay CB] store limit reached");
         return redirect("/onboarding?error=plan_limit");
       }
-    } catch (e) {
-      logger.warn("[eBay CB] entitlement check failed (non-fatal)", {}, toLogError(e));
     }
+  } catch (e) {
+    // Fail closed (Wave B2): a broken entitlement read must not
+    // wave a connect past the plan cap. The merchant can retry;
+    // plan_limit is the honest, UI-known outcome.
+    logger.warn("[eBay CB] entitlement check failed", {}, toLogError(e));
+    return redirect("/onboarding?error=plan_limit");
   }
 
   // ── Upsert Store ────────────────────────────────────────────────────

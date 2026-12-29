@@ -30,10 +30,17 @@ import { claimWebhookEvent, finishWebhookEvent } from "@/lib/webhook-dedup";
 import {
   BIGCOMMERCE_WEBHOOK_SECRET_HEADER,
   BigCommerceApiError,
+  getBigCommerceOrder,
   isStoreHash,
   verifyBigCommerceWebhookSecret,
 } from "@/lib/bigcommerce";
-import { ingestBigCommerceOrder } from "@/lib/sync/bigcommerce";
+import {
+  ingestBigCommerceOrder,
+  mapBigCommerceOrder,
+} from "@/lib/sync/bigcommerce";
+import OrderModel from "@/models/Order";
+import { getEffectivePlan, getStoreSyncAllowance } from "@/lib/entitlements";
+import { OrderCapTracker } from "@/lib/order-cap";
 import { logger, toLogError } from "@/lib/logger";
 
 interface BigCommerceWebhookPayload {
@@ -114,6 +121,53 @@ export async function POST(req: Request) {
   }
 
   try {
+    // Plan gate (Wave B2): updates always apply; a NEW order is
+    // skipped when the store is paused by plan or its orderDate month
+    // is at the order cap (cancelled never counts). ingest* fetches
+    // internally, so for a new order we pre-fetch + map once to learn
+    // its date/status before deciding (processed 200 when skipped —
+    // no retry storm; polling sync backfills after an upgrade).
+    const teamId = store.teamId.toString();
+    const existing = await OrderModel.exists({
+      teamId: store.teamId,
+      storeId: store._id,
+      externalId: String(orderId),
+    });
+    if (!existing) {
+      const allowance = await getStoreSyncAllowance(teamId);
+      if (allowance.pausedStoreIds.has(storeId)) {
+        logger.info("bigcommerce order webhook skipped: store paused by plan", { storeId, scope });
+        if (eventId) await finishWebhookEvent(eventId, { status: "processed" });
+        return NextResponse.json({ received: true, skipped: "paused_plan" });
+      }
+      const fetched = await getBigCommerceOrder(
+        store.externalShopId,
+        accessToken,
+        orderId
+      );
+      if (fetched) {
+        const mapped = mapBigCommerceOrder(fetched, undefined, {
+          teamId,
+          storeId,
+          storeCurrency: store.currency ?? undefined,
+          importedFrom: "webhook",
+        });
+        if (mapped.status !== "cancelled") {
+          const effective = await getEffectivePlan(teamId);
+          const tracker = await OrderCapTracker.forTeam(
+            teamId,
+            effective.limits.ordersPerMonth
+          );
+          if (!tracker.tryConsume(mapped.orderDate, false)) {
+            logger.info("bigcommerce order webhook skipped: monthly order cap", { storeId, scope });
+            if (eventId) await finishWebhookEvent(eventId, { status: "processed" });
+            return NextResponse.json({ received: true, skipped: "plan_limit" });
+          }
+        }
+      }
+      // fetched === null (deleted between event and fetch): fall
+      // through to ingest, which resolves quietly the same way.
+    }
     await ingestBigCommerceOrder({
       storeId,
       teamId: store.teamId.toString(),

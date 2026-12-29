@@ -38,6 +38,9 @@ import {
   mapTikTokShopOrder,
 } from "@/lib/sync/tiktokshop";
 import { upsertNormalizedOrder } from "@/lib/sync/order-upsert";
+import OrderModel from "@/models/Order";
+import { getEffectivePlan, getStoreSyncAllowance } from "@/lib/entitlements";
+import { OrderCapTracker } from "@/lib/order-cap";
 import { logger, toLogError } from "@/lib/logger";
 
 interface TikTokShopWebhookEnvelope {
@@ -154,19 +157,45 @@ export async function POST(req: Request) {
         const cogs = await loadTikTokShopCogsMaps(storeId, teamId).catch(
           () => undefined
         );
+        const mapped = mapTikTokShopOrder(order, {
+          teamId,
+          storeId,
+          storeCurrency: store.currency ?? undefined,
+          cogsBySku: cogs?.cogsBySku,
+          cogsByExternalId: cogs?.cogsByExternalId,
+          importedFrom: "webhook",
+        });
+        // Plan gate (Wave B2): updates always apply; a NEW order is
+        // skipped when the store is paused by plan or its orderDate
+        // month is at the order cap (cancelled never counts). The
+        // polling sync backfills it after an upgrade.
+        const existing = await OrderModel.exists({
+          teamId: store.teamId,
+          storeId: store._id,
+          externalId: mapped.externalId,
+        });
+        if (!existing) {
+          const allowance = await getStoreSyncAllowance(teamId);
+          if (allowance.pausedStoreIds.has(storeId)) {
+            logger.info("tiktokshop order webhook skipped: store paused by plan", { storeId });
+            continue;
+          }
+          if (mapped.status !== "cancelled") {
+            const effective = await getEffectivePlan(teamId);
+            const tracker = await OrderCapTracker.forTeam(
+              teamId,
+              effective.limits.ordersPerMonth
+            );
+            if (!tracker.tryConsume(mapped.orderDate, false)) {
+              logger.info("tiktokshop order webhook skipped: monthly order cap", { storeId });
+              continue;
+            }
+          }
+        }
         // Fees/refund stay undefined here: settlement data arrives
         // via the polling sync's statement pass, and partial-merge
         // preserves whatever it recorded.
-        await upsertNormalizedOrder(
-          mapTikTokShopOrder(order, {
-            teamId,
-            storeId,
-            storeCurrency: store.currency ?? undefined,
-            cogsBySku: cogs?.cogsBySku,
-            cogsByExternalId: cogs?.cogsByExternalId,
-            importedFrom: "webhook",
-          })
-        );
+        await upsertNormalizedOrder(mapped);
       }
       if (eventId) await finishWebhookEvent(eventId, { status: "processed" });
     } catch (e) {

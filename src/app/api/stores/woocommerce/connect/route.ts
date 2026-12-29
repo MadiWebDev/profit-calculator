@@ -74,11 +74,14 @@ export async function POST(req: Request) {
     platform: "woocommerce",
     externalShopId,
   })
-    .select("_id metadata currency timezone name")
+    .select("_id metadata currency timezone name isActive")
     .lean();
 
-  // Plan limit: connected stores. Reconnecting the same domain is exempt.
-  if (!existing) {
+  // Plan limit: connected stores. Reconnecting the same domain is
+  // exempt only while that row is ACTIVE; reactivating an inactive
+  // store consumes a slot like a new connect (Wave B2). The row is
+  // still loaded either way so name/metadata survive a reconnect.
+  if (!existing?.isActive) {
     const ent = await checkEntitlement(session.teamId, "stores.connect");
     if ("response" in ent) return ent.response;
   }

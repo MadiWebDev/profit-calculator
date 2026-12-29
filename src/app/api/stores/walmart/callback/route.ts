@@ -123,9 +123,11 @@ export async function GET(req: NextRequest) {
       }
     }
   } catch (e) {
-    // Non-entitlement errors must not break OAuth; log and continue
-    // (same pattern as the Shopify/Etsy callbacks).
-    logger.warn("[Walmart CB] entitlement check failed (non-fatal)", {}, toLogError(e));
+    // Fail closed (Wave B2): a broken entitlement read must not
+    // wave a connect past the plan cap. The merchant can retry;
+    // plan_limit is the honest, UI-known outcome.
+    logger.warn("[Walmart CB] entitlement check failed", {}, toLogError(e));
+    return redirect("/onboarding?error=plan_limit");
   }
 
   // ── Upsert Store with encrypted tokens ───────────────────────────

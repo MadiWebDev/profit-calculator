@@ -31,6 +31,9 @@ import {
   type WooOrder,
 } from "@/lib/sync/woocommerce";
 import { upsertNormalizedOrder } from "@/lib/sync/order-upsert";
+import OrderModel from "@/models/Order";
+import { getEffectivePlan, getStoreSyncAllowance } from "@/lib/entitlements";
+import { OrderCapTracker } from "@/lib/order-cap";
 import { logger, toLogError } from "@/lib/logger";
 
 const ORDER_TOPICS = new Set(["order.created", "order.updated"]);
@@ -104,15 +107,43 @@ export async function POST(req: Request) {
   try {
     const teamId = store.teamId.toString();
     const cogs = await loadWooCogsMaps(storeId, teamId).catch(() => undefined);
-    await upsertNormalizedOrder(
-      mapWooOrder(order, {
-        teamId,
-        storeId,
-        storeCurrency: store.currency ?? undefined,
-        cogs,
-        importedFrom: "webhook",
-      })
-    );
+    const mapped = mapWooOrder(order, {
+      teamId,
+      storeId,
+      storeCurrency: store.currency ?? undefined,
+      cogs,
+      importedFrom: "webhook",
+    });
+    // Plan gate (Wave B2): updates always apply; a NEW order is
+    // skipped when the store is paused by plan or its orderDate month
+    // is at the order cap (cancelled never counts). Processed 200 —
+    // no retry storm; a later sync after an upgrade backfills it.
+    const existing = await OrderModel.exists({
+      teamId: store.teamId,
+      storeId: store._id,
+      externalId: mapped.externalId,
+    });
+    if (!existing) {
+      const allowance = await getStoreSyncAllowance(teamId);
+      if (allowance.pausedStoreIds.has(storeId)) {
+        logger.info("woocommerce order webhook skipped: store paused by plan", { storeId, topic });
+        if (eventId) await finishWebhookEvent(eventId, { status: "processed" });
+        return NextResponse.json({ received: true, skipped: "paused_plan" });
+      }
+      if (mapped.status !== "cancelled") {
+        const effective = await getEffectivePlan(teamId);
+        const tracker = await OrderCapTracker.forTeam(
+          teamId,
+          effective.limits.ordersPerMonth
+        );
+        if (!tracker.tryConsume(mapped.orderDate, false)) {
+          logger.info("woocommerce order webhook skipped: monthly order cap", { storeId, topic });
+          if (eventId) await finishWebhookEvent(eventId, { status: "processed" });
+          return NextResponse.json({ received: true, skipped: "plan_limit" });
+        }
+      }
+    }
+    await upsertNormalizedOrder(mapped);
     if (eventId) await finishWebhookEvent(eventId, { status: "processed" });
     return NextResponse.json({ received: true });
   } catch (e) {

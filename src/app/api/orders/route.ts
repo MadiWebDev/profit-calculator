@@ -2,7 +2,14 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/api-helpers";
 import { parseBody, fail, toObjectId } from "@/lib/validation";
-import { checkEntitlement } from "@/lib/entitlements";
+import {
+  EntitlementError,
+  entitlementResponse,
+  getEffectivePlan,
+  monthWindow,
+  suggestUpgrade,
+} from "@/lib/entitlements";
+import { OrderCapTracker } from "@/lib/order-cap";
 import { connectDB } from "@/lib/db";
 import OrderModel from "@/models/Order";
 import StoreModel from "@/models/Store";
@@ -53,9 +60,36 @@ export async function POST(req: Request) {
   if ("response" in parsed) return parsed.response;
   const b = parsed.data;
 
-  // Plan limit: monthly orders
-  const ent = await checkEntitlement(session.teamId, "orders.import", { count: 1 });
-  if ("response" in ent) return ent.response;
+  // Plan limit: orders count against the cap of their OWN orderDate
+  // month (Wave B2 / order-cap.ts) — a backdated or future-dated
+  // manual order charges that month, never bypasses via "today".
+  // Cancelled orders never count and are never blocked.
+  const orderDate = new Date(b.orderDate);
+  if (b.status !== "cancelled") {
+    const effective = await getEffectivePlan(session.teamId);
+    const tracker = await OrderCapTracker.forTeam(
+      session.teamId,
+      effective.limits.ordersPerMonth
+    );
+    if (!tracker.tryConsume(orderDate, false)) {
+      const used = tracker.countFor(orderDate);
+      const r = entitlementResponse(
+        new EntitlementError({
+          code: "PLAN_LIMIT",
+          action: "orders.import",
+          limit: effective.limits.ordersPerMonth,
+          used,
+          upgradeTo: suggestUpgrade("ordersPerMonth", used + 1),
+          message:
+            `You've reached your plan's limit of ${effective.limits.ordersPerMonth} ` +
+            `monthly orders for ${monthWindow(orderDate).key} (${used} used).`,
+          plan: effective.plan,
+          planSource: effective.source,
+        })
+      );
+      return NextResponse.json(r.body, { status: r.status });
+    }
+  }
 
   const profit = calcOrderProfit({
     grossRevenue: b.grossRevenue,
@@ -100,8 +134,8 @@ export async function POST(req: Request) {
     }
 
     if (!store) {
-      const storeEnt = await checkEntitlement(session.teamId, "stores.connect");
-      if ("response" in storeEnt) return storeEnt.response;
+      // csv_manual stores are exempt from stores.connect (never counted
+      // against the store cap) — create freely even at the limit.
       // A manual store has no currency of its own: it takes the currency
       // the user was working in, so it never silently becomes USD (and
       // never votes USD in the derivation's store step).
@@ -113,11 +147,19 @@ export async function POST(req: Request) {
         syncStatus: "idle",
         isActive: true,
       });
-    } else if (!normalizeCurrencyCode(store.currency)) {
-      // A store created before the model default was removed may have no
-      // usable currency; stamp the one the user was working in.
-      store.currency = currency;
-      await store.save();
+    } else {
+      // Reactivate freely (csv_manual is cap-exempt) and stamp a usable
+      // currency on pre-default-removal rows.
+      let dirty = false;
+      if (!store.isActive) {
+        store.isActive = true;
+        dirty = true;
+      }
+      if (!normalizeCurrencyCode(store.currency)) {
+        store.currency = currency;
+        dirty = true;
+      }
+      if (dirty) await store.save();
     }
 
     const externalId = `manual-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
