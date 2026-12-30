@@ -148,6 +148,7 @@ const RECOMMENDED_VARS: Array<{ key: string; description: string }> = [
   { key: "ENCRYPTION_KEY", description: "AES-256 key — OAuth tokens stored unencrypted without it" },
   { key: "CRON_SECRET", description: "Cron endpoints (Vercel Cron) — cron routes return 500 without it" },
   { key: "RESEND_API_KEY", description: "Transactional email (invites, alerts, receipts)" },
+  { key: "EMAIL_FROM", description: "Verified sender address — without it production email falls back to the Resend sandbox sender and cannot reach customers" },
   { key: "RESEND_WEBHOOK_SECRET", description: "Resend delivery webhooks (Svix) — campaign tracking answers 503 without it" },
   { key: "WHATSAPP_WEBHOOK_VERIFY_TOKEN", description: "Meta WhatsApp webhook handshake token — registration fails without it" },
   { key: "OPENROUTER_API_KEY / GROQ_API_KEY", description: "AI insights via OpenRouter or Groq (Growth/Pro feature)" },

@@ -1147,7 +1147,7 @@ export function SettingsClient({
                       {teamTrialLive && (
                         <p className="mt-1">
                           Free trial — Growth limits until {data.team?.trialEndsAt ? new Date(data.team.trialEndsAt).toLocaleDateString() : ""} —{" "}
-                          {teamTrialDaysLeft} {teamTrialDaysLeft === 1 ? "day" : "days"} left. After that, Free limits apply.
+                          {teamTrialDaysLeft} {teamTrialDaysLeft === 1 ? "day" : "days"} left. After that, your dashboard becomes read-only until you pick a plan — Settings and data export stay available, and nothing is deleted.
                         </p>
                       )}
                     </div>
