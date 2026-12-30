@@ -21,9 +21,9 @@ const planString = (plan: "growth" | "pro", needle: string) =>
   planFeatureStrings(plan).find((f) => f.includes(needle)) ?? "";
 
 export const metadata = buildMetadata({
-  title: "Features — AI Profit Tracking",
+  title: "Features — AI Profit Tracking for Ecommerce",
   description:
-    "GetProfitCalc features: AI profit insights, product and customer intelligence, guardrails and alerts, multi-currency FX, and multi-platform store support.",
+    "Order-level net profit, AI profit insights, ad-creative profit, guardrails and multi-currency reporting. Shopify and WooCommerce connect today; CSV import on every plan.",
   path: "/features",
 });
 
@@ -48,7 +48,7 @@ const FEATURES = [
     desc: `${STORE_PLATFORM_COUNT} store platforms — ${STORE_PLATFORM_NAMES} — plus CSV import for historical orders from anywhere. A platform shows as Upcoming and cannot be connected until its connection keys are deployed; the connect screen says so honestly.`,
     points: [
       "Shopify: OAuth connection, automatic order sync, real-time webhooks",
-      "Marketplaces and other platforms sync orders and, where the platform reports them, marketplace fees",
+      "Live today: Shopify, WooCommerce, and CSV import. Amazon, Etsy, eBay, Walmart, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce are Upcoming until their keys are deployed",
       "Upcoming badge until a platform's keys are deployed — never a connect button that fails mid-flow",
       "CSV import: historical orders from any platform, on every plan",
     ],
@@ -175,7 +175,7 @@ export default function FeaturesPage() {
             Every feature your profit tracking needs
           </h1>
           <p className="text-lg text-[var(--color-muted-foreground)] mb-8">
-            We built the features other tools charge $249/month for. Here&apos;s exactly what you get.
+            Here&apos;s exactly what you get — and, where a platform is not live yet, we say so.
           </p>
           <Button asChild size="lg" className="gap-2">
             <Link href="/auth/register">Start Free Trial <ArrowRight className="h-5 w-5" /></Link>

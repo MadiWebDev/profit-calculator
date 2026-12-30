@@ -16,19 +16,20 @@
  *   (b) it is stamped on the Paddle transaction at the moment the overlay
  *       opens, so it arrives in every webhook event that follows.
  */
-import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { getTiers } from "@/lib/tiers";
 import { getCachedPricePreview } from "@/lib/paddle-pricing";
 import { PricingClient } from "./PricingClient";
+import { buildMetadata, buildSoftwareApplicationJsonLd } from "@/lib/seo";
+import { JsonLd } from "@/components/seo/JsonLd";
 
-export const metadata: Metadata = {
-  title: "Pricing — GetProfitCalc",
+export const metadata = buildMetadata({
+  title: "Pricing — Profit Tracking Plans from $3/month",
   description:
-    "Simple, transparent pricing for ecommerce profit tracking. " +
-    "Start free for 7 days — no credit card required.",
-};
+    "Free (50 orders, 1 store), Starter $3/month, Growth $18/month with weekly AI insights, PDF and Slack, Pro $29/month unlimited with API. 7-day trial, no card required.",
+  path: "/pricing",
+});
 
 export default async function PricingPage() {
   // ── Country detection ────────────────────────────────────────────────────
@@ -81,13 +82,22 @@ export default async function PricingPage() {
   const initialPrices = await getCachedPricePreview(countryCode);
 
   return (
-    <PricingClient
-      tiers={tiers}
-      countryCode={countryCode}
-      userEmail={userEmail}
-      teamId={teamId}
-      paddleCustomerId={paddleCustomerId}
-      initialPrices={initialPrices ?? undefined}
-    />
+    <>
+      {/* SoftwareApplication with the real plan offers. No FAQPage
+          here: the visible Pricing FAQ lives in PricingClient (a
+          client component) and duplicating its text in this server
+          file would let schema drift from visible copy. Export the
+          FAQ array from a shared module first, then add
+          buildFaqJsonLd(PRICING_FAQS). */}
+      <JsonLd data={buildSoftwareApplicationJsonLd()} />
+      <PricingClient
+        tiers={tiers}
+        countryCode={countryCode}
+        userEmail={userEmail}
+        teamId={teamId}
+        paddleCustomerId={paddleCustomerId}
+        initialPrices={initialPrices ?? undefined}
+      />
+    </>
   );
 }

@@ -8,7 +8,14 @@ import { CookieConsent } from "@/components/CookieConsent";
 import { ConsentScripts } from "@/components/ConsentScripts";
 import { PwaRegister } from "@/components/PwaRegister";
 import { PaddleWarmer } from "@/components/PaddleWarmer";
-import { SITE_NAME, SITE_DESCRIPTION, BASE_URL } from "@/lib/seo";
+import {
+  SITE_NAME,
+  SITE_DESCRIPTION,
+  BASE_URL,
+  buildOrganizationJsonLd,
+  buildWebSiteJsonLd,
+} from "@/lib/seo";
+import { JsonLd } from "@/components/seo/JsonLd";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"], display: "swap" });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"], display: "swap" });
@@ -24,7 +31,7 @@ export const metadata: Metadata = {
   // metadata now carries the brand exactly once. The default title
   // (used by pages with no metadata of their own) is unchanged.
   // (A plain string: the object form requires a template.)
-  title: `${SITE_NAME} — Free Profit & ROI Calculators`,
+  title: `${SITE_NAME} — Ecommerce Profit Tracking & Calculators`,
   description: SITE_DESCRIPTION,
   // <meta name="keywords"> removed: ignored by Google, it only
   // exposes strategy.
@@ -35,14 +42,17 @@ export const metadata: Metadata = {
     locale: "en_US",
     url: BASE_URL,
     siteName: SITE_NAME,
-    title: `${SITE_NAME} — Free Profit & ROI Calculators`,
+    title: `${SITE_NAME} — Ecommerce Profit Tracking & Calculators`,
     description: SITE_DESCRIPTION,
-    images: [{ url: `${BASE_URL}/api/og?title=GetProfitCalc`, width: 1200, height: 630 }],
+    images: [{ url: `${BASE_URL}/api/og?title=GetProfitCalc`, width: 1200, height: 630, alt: SITE_NAME }],
   },
   twitter: {
     card: "summary_large_image",
     site: "@getprofitcalc",
     creator: "@getprofitcalc",
+    title: `${SITE_NAME} — Ecommerce Profit Tracking & Calculators`,
+    description: SITE_DESCRIPTION,
+    images: [`${BASE_URL}/api/og?title=GetProfitCalc`],
   },
   robots: { index: true, follow: true, googleBot: { index: true, follow: true } },
   verification: { google: "google77fce3f57266cc5a" },
@@ -83,6 +93,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} min-h-screen flex flex-col bg-[var(--color-background)] text-[var(--color-foreground)] antialiased`}>
+        <JsonLd data={[buildOrganizationJsonLd(), buildWebSiteJsonLd()]} />
         {/* Google Analytics loads only after cookie consent — see ConsentScripts */}
         <ConsentScripts />
         <Providers>

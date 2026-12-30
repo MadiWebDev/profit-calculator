@@ -1,6 +1,6 @@
 import Link from "next/link";
 import {
-  ArrowRight, BarChart2, Shield, Zap, Globe, Star,
+  ArrowRight, BarChart2, Shield, Zap, Globe,
   CheckCircle, X, Check, Sparkles, TrendingUp,
   ShoppingBag, Package, Users, FileText,
 } from "lucide-react";
@@ -9,7 +9,13 @@ import { CalculatorCard } from "@/components/CalculatorCard";
 import { AdSlot } from "@/components/AdSlot";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { buildMetadata, buildLocaleLanguages } from "@/lib/seo";
+import {
+  buildMetadata,
+  buildLocaleLanguages,
+  buildSoftwareApplicationJsonLd,
+  buildFaqJsonLd,
+} from "@/lib/seo";
+import { JsonLd } from "@/components/seo/JsonLd";
 import { BLOG_POST_LINKS } from "@/lib/blog-posts";
 import {
   discountLabel,
@@ -18,24 +24,20 @@ import {
   trialSentence,
 } from "@/lib/plan-copy";
 import { PLAN_DISPLAY } from "@/lib/plans";
-import { STORE_PLATFORM_IDS, STORE_PLATFORMS } from "@/lib/store-platforms";
 
-// Plan numbers/prices and the store-platform count are generated, never
-// hand-written here, so this page cannot drift from the enforced limits.
-const STORE_PLATFORM_COUNT = STORE_PLATFORM_IDS.filter((id) => id !== "csv_manual").length;
-const STORE_PLATFORM_NAMES = STORE_PLATFORM_IDS
-  .filter((id) => id !== "csv_manual")
-  .map((id) => STORE_PLATFORMS[id].label)
-  .join(", ");
+// Plan numbers/prices are generated, never hand-written here, so this
+// page cannot drift from the enforced limits. Live-vs-Upcoming platform
+// wording is static truth (Shopify/WooCommerce/CSV live today) and must
+// be updated when a platform's connection keys are deployed.
 const aiString = (plan: "growth" | "pro") =>
   planFeatureStrings(plan).find((f) => f.includes("AI Profit Insights")) ?? "";
 const teamString = (plan: "growth" | "pro") =>
   planFeatureStrings(plan).find((f) => f.includes("team member")) ?? "";
 
 export const metadata = buildMetadata({
-  title: "Free Profit Calculators for Ecommerce",
+  title: "Ecommerce Profit Tracker & Free Calculators",
   description:
-    "Free profit calculators for Shopify, Amazon FBA, dropshipping, and ads — plus a full SaaS profit tracking platform starting at $3/month. Know your real numbers.",
+    "Track real ecommerce profit per order after COGS, fees, shipping and ad spend. Connect Shopify or WooCommerce, or import by CSV. Free calculators included; plans from $3/month.",
   path: "/",
   languages: buildLocaleLanguages(""),
 });
@@ -54,40 +56,45 @@ const comparisonRows: {
   us: string | boolean;
   them: string | boolean;
 }[] = [
-  { feature: "Starting price",              us: `$${PLAN_DISPLAY.starter.monthlyPrice}/month`, them: "$35–$49/month" },
-  { feature: "Free trial (no credit card)", us: true,         them: false },
-  { feature: `${STORE_PLATFORM_COUNT} store platforms + CSV import`, us: true, them: "Varies" },
-  { feature: "AI profit insights",          us: true,         them: false },
-  { feature: "What-if simulator",           us: true,         them: false },
-  { feature: "Ad creative-level profit",    us: true,         them: false },
-  { feature: "Profit goal + alerts",        us: true,         them: false },
-  { feature: "Tax set-aside estimator",     us: true,         them: false },
-  { feature: "Team roles & permissions",    us: true,         them: "Paid add-on" },
-  { feature: "Free calculators hub",        us: true,         them: false },
+  { feature: "Starting price",              us: `$${PLAN_DISPLAY.starter.monthlyPrice}/month`, them: "Varies by tool" },
+  { feature: "Free trial (no credit card)", us: true,         them: "Varies" },
+  { feature: "Shopify + WooCommerce live, more platforms Upcoming, + CSV import", us: true, them: "Varies" },
+  { feature: "AI profit insights",          us: true,         them: "Varies" },
+  { feature: "What-if simulator",           us: true,         them: "Varies" },
+  { feature: "Ad creative-level profit",    us: true,         them: "Varies" },
+  { feature: "Profit goal + alerts",        us: true,         them: "Varies" },
+  { feature: "Tax set-aside estimator",     us: true,         them: "Varies" },
+  { feature: "Team roles & permissions",    us: true,         them: "Varies by plan" },
+  { feature: "Free calculators hub",        us: true,         them: "Varies" },
 ];
 
 const features = [
-  { icon: Sparkles,   title: "AI Profit Insights",       desc: "AI reads your data and tells you exactly why your margin dropped and what to fix. No other profit tracker has this." },
-  { icon: BarChart2,  title: "Store Profit Tracking",    desc: `${STORE_PLATFORM_COUNT} store platforms plus CSV import for historical data. A platform shows as Upcoming until its connection keys are deployed — no pretending it is live before it is.` },
+  { icon: Sparkles,   title: "AI Profit Insights",       desc: "AI reads your aggregated profit data and explains why your margin moved and what to check first. Weekly on Growth, real-time on Pro." },
+  { icon: BarChart2,  title: "Store Profit Tracking",    desc: "Shopify and WooCommerce connect today, plus CSV import for historical data. Amazon, Etsy, eBay, Walmart, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce are Upcoming until their connection keys are deployed — no pretending they are live before they are." },
   { icon: TrendingUp, title: "What-If Simulator",        desc: "Drag a slider to simulate a price increase, COGS change, or ad spend cut — see projected profit before you commit." },
   { icon: ShoppingBag,title: "Ad Creative Profitability",desc: "See which specific ad creative is actually profitable after COGS, not just which has the best ROAS." },
   { icon: Package,    title: "Tax Set-Aside Estimator",  desc: "Rough quarterly tax estimate based on net profit. Stop being surprised at tax time." },
   { icon: Users,      title: "Team Roles",               desc: "Invite your VA, agency, or accountant with view-only access. Full audit log of every change." },
   { icon: FileText,   title: "Reports & Exports",        desc: "One-click CSV reports on every plan and PDF reports on Growth and Pro, for investors, accountants, or your own records." },
-  { icon: Shield,     title: `Starts at $${PLAN_DISPLAY.starter.monthlyPrice}/month`, desc: `${planSummarySentence("starter")} Growth $${PLAN_DISPLAY.growth.monthlyPrice}/month, Pro $${PLAN_DISPLAY.pro.monthlyPrice}/month. No $39–$249 price shock.` },
+  { icon: Shield,     title: `Starts at $${PLAN_DISPLAY.starter.monthlyPrice}/month`, desc: `${planSummarySentence("starter")} Growth $${PLAN_DISPLAY.growth.monthlyPrice}/month, Pro $${PLAN_DISPLAY.pro.monthlyPrice}/month.` },
 ];
 
-const testimonials = [
-  { name: "Sarah K.", role: "Shopify Store Owner", avatar: "SK", text: "Finally a calculator that includes Shopify fees AND ad spend. I discovered my 'profitable' product was losing me $3 per sale.", stars: 5 },
-  { name: "Marcus T.", role: "Dropshipping Entrepreneur", avatar: "MT", text: "The monthly profit projector is a game-changer. Scaled from 50 to 400 orders/month using the break-even price as my floor.", stars: 5 },
-  { name: "Priya M.", role: "Shopify Seller", avatar: "PM", text: "The AI insights feature caught a 18% margin drop before I even noticed. Turned out my supplier raised prices and I didn't re-check COGS.", stars: 5 },
+// Internal links to the SEO landing hubs (previously reachable only via
+// the sitemap and each other's Related ring).
+const useCaseLinks = [
+  { href: "/use-cases", title: "Use cases", desc: "Dropshipping, print on demand, multi-store, agencies and COD sellers." },
+  { href: "/shopify-profit-calculator", title: "Shopify profit tracker", desc: "Automatic net profit per order, after every cost." },
+  { href: "/dropshipping-profit-tracker", title: "Dropshipping profit tracker", desc: "Supplier COGS, shipping, fees and ad spend per product." },
+  { href: "/cod-profit-tracking-shopify", title: "COD profit tracking", desc: "Cash collected, returns to origin and courier fees — not just orders placed." },
+  { href: "/multi-store-profit-tracking", title: "Multi-store profit tracking", desc: "Per-store profit and one combined picture across brands." },
+  { href: "/compare", title: "Compare profit trackers", desc: "GetProfitCalc vs TrueProfit, BeProfit, Sellerboard and Profitario." },
 ];
 
 const faqs = [
   { q: "Are the calculators really free?", a: "Yes — every calculator on GetProfitCalc is completely free, forever. No account needed, no limits, no credit card." },
   { q: "What's the difference between the free calculators and the SaaS platform?", a: "The free calculators are one-off tools you use manually. The SaaS platform connects to your actual store and automatically tracks every order's real profit in real time, with AI insights, goal tracking, and reports." },
   { q: "Do I need a credit card to start the free trial?", a: `No. Sign up with just your email. ${trialSentence()}` },
-  { q: "Which platforms does the profit tracker support?", a: `${STORE_PLATFORM_COUNT} store platforms — ${STORE_PLATFORM_NAMES} — plus CSV import for historical orders. A platform that is not configured yet shows an Upcoming badge on the connect screen and cannot be connected until its keys are deployed; the screen says so honestly instead of failing mid-connect.` },
+  { q: "Which platforms does the profit tracker support?", a: "Shopify and WooCommerce connect today, plus CSV import for historical orders from any platform. Amazon, Etsy, eBay, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce are Upcoming: they show an Upcoming badge on the connect screen and cannot be connected until their connection keys are deployed." },
   { q: "How does AI Insights work?", a: `We send your aggregated profit data (no personal customer info) to an AI provider (OpenRouter or Groq), which generates proactive insights about your business. Growth includes ${aiString("growth").toLowerCase()}; Pro includes ${aiString("pro").toLowerCase()}.` },
   { q: "Can I import historical orders?", a: "Yes. Use our CSV import to upload historical order data, within your plan's monthly order limit. We provide a template with all the columns we expect." },
   { q: "How much does the SaaS platform cost?", a: `Starter is $${PLAN_DISPLAY.starter.monthlyPrice}/month, Growth is $${PLAN_DISPLAY.growth.monthlyPrice}/month, and Pro is $${PLAN_DISPLAY.pro.monthlyPrice}/month. Longer billing saves more: quarterly ${discountLabel("quarterly").toLowerCase()}, semiannual ${discountLabel("semiannual").toLowerCase()}, annual ${discountLabel("annual").toLowerCase()}. ${trialSentence()}` },
@@ -122,6 +129,7 @@ export default function HomePage() {
 
   return (
     <div className="overflow-x-hidden">
+      <JsonLd data={[buildSoftwareApplicationJsonLd(), buildFaqJsonLd(faqs)]} />
       {/* ── HERO ──────────────────────────────────────────────────────── */}
       <section className="relative overflow-hidden bg-gradient-to-b from-[var(--color-accent)] to-[var(--color-background)] pt-12 pb-14 sm:pt-24 sm:pb-28">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 text-center">
@@ -137,8 +145,14 @@ export default function HomePage() {
           <p className="max-w-2xl mx-auto text-base sm:text-xl text-[var(--color-muted-foreground)] mb-4 leading-relaxed">
             Free profit calculators for every business model. Plus a full profit-tracking SaaS that actually costs less than a coffee subscription — starting at <strong className="text-[var(--color-foreground)]">${PLAN_DISPLAY.starter.monthlyPrice}/month</strong>.
           </p>
-          <p className="text-sm text-[var(--color-muted-foreground)] mb-8">
-            Real profit tracking across {STORE_PLATFORM_COUNT} store platforms plus CSV, without the <s className="text-red-500 font-bold">$39–$349/month</s> price tag.
+          <p className="max-w-2xl mx-auto text-sm text-[var(--color-muted-foreground)] mb-8 leading-relaxed">
+            GetProfitCalc is profit-tracking software for ecommerce sellers: it
+            shows net profit per order after COGS, shipping, fees, discounts,
+            refunds and ad spend. Connect Shopify or WooCommerce today, or
+            import orders by CSV — Amazon, Etsy, eBay, Walmart, TikTok Shop,
+            AliExpress, Daraz/Lazada, Mercado Libre and BigCommerce are
+            upcoming until their connection keys are deployed, and show as
+            Upcoming rather than pretending to be live.
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
             <Button asChild size="lg" className="w-full sm:w-auto text-base font-semibold px-8 gap-2">
@@ -181,10 +195,10 @@ export default function HomePage() {
           <div className="text-center mb-10 sm:mb-12">
             <Badge variant="outline" className="mb-3">Why GetProfitCalc Wins</Badge>
             <h2 className="text-2xl sm:text-4xl font-bold text-[var(--color-foreground)] mb-3">
-              Everything TrueProfit has. Plus what they don&apos;t.
+              Profit tracking built around every cost
             </h2>
             <p className="text-sm sm:text-base text-[var(--color-muted-foreground)] max-w-xl mx-auto">
-              We built the features other profit trackers charge $349/month for — and priced them for real sellers.
+              Order-level profit after COGS, fees, shipping, refunds and ad spend — priced for real sellers.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
@@ -206,7 +220,7 @@ export default function HomePage() {
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-6 sm:mb-8">
             <h2 className="text-2xl sm:text-3xl font-bold text-[var(--color-foreground)] mb-2">GetProfitCalc vs. Other Profit Trackers</h2>
-            <p className="text-[var(--color-muted-foreground)] text-sm">A fair, factual comparison. Last updated November 2026.</p>
+            <p className="text-[var(--color-muted-foreground)] text-sm">What GetProfitCalc includes. Other tools vary by plan — check their current pricing before switching.</p>
           </div>
           {/*
             Phones (<sm): a stacked card per row — feature name on top, then
@@ -259,7 +273,7 @@ export default function HomePage() {
             </div>
           </div>
           <p className="text-xs text-center text-[var(--color-muted-foreground)] mt-3">
-            &ldquo;Others&rdquo; represents typical pricing/features of leading profit tracking tools as of November 2026.
+            Vendor plans and features change. Verify current pricing and plan limits on each vendor&apos;s site before switching.
           </p>
         </div>
       </section>
@@ -273,7 +287,7 @@ export default function HomePage() {
               Starts at <span className="text-[var(--color-primary)]">${PLAN_DISPLAY.starter.monthlyPrice}/month</span>
             </h2>
             <p className="text-sm sm:text-base text-[var(--color-muted-foreground)] max-w-xl mx-auto">
-              No $39–$349/month price shock. {trialSentence()}
+              {trialSentence()}
             </p>
           </div>
 
@@ -302,7 +316,7 @@ export default function HomePage() {
             {/* Growth — highlighted */}
             <div className="rounded-2xl border-2 border-[var(--color-primary)] bg-[var(--color-card)] p-5 sm:p-6 flex flex-col relative shadow-xl shadow-green-500/10 mt-3 sm:mt-0">
               <div className="absolute -top-3.5 left-1/2 -translate-x-1/2">
-                <Badge variant="success" className="text-xs font-bold px-3 py-1">Most Popular</Badge>
+                <Badge variant="success" className="text-xs font-bold px-3 py-1">AI + PDF + Slack</Badge>
               </div>
               <h3 className="text-lg font-bold text-[var(--color-foreground)] mb-1">Growth</h3>
               <div className="flex items-end gap-1 mb-1">
@@ -383,33 +397,21 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* ── TESTIMONIALS ──────────────────────────────────────────────── */}
+      {/* ── USE CASES / LANDING HUBS ──────────────────────────────── */}
       <section className="py-12 sm:py-20">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-8 sm:mb-10">
-            <h2 className="text-2xl sm:text-3xl font-bold text-[var(--color-foreground)] mb-3">What Sellers Are Saying</h2>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[var(--color-foreground)] mb-3">Built for the way you sell</h2>
+            <p className="text-sm sm:text-base text-[var(--color-muted-foreground)] max-w-xl mx-auto">
+              Start with the page that matches your business model.
+            </p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6">
-            {testimonials.map((t) => (
-              <div key={t.name} className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-5 sm:p-6">
-                <div className="flex items-center gap-1 mb-3">
-                  {Array.from({ length: t.stars }).map((_, i) => (
-                    <Star key={i} className="h-4 w-4 fill-yellow-400 text-yellow-400" />
-                  ))}
-                </div>
-                <p className="text-sm text-[var(--color-muted-foreground)] mb-4 leading-relaxed italic">
-                  &ldquo;{t.text}&rdquo;
-                </p>
-                <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-primary)] text-white text-xs font-bold flex-shrink-0">
-                    {t.avatar}
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-[var(--color-foreground)]">{t.name}</p>
-                    <p className="text-xs text-[var(--color-muted-foreground)]">{t.role}</p>
-                  </div>
-                </div>
-              </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {useCaseLinks.map((u) => (
+              <Link key={u.href} href={u.href} className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-5 hover:border-[var(--color-primary)]/40 transition-colors">
+                <h3 className="font-semibold text-[var(--color-foreground)] mb-1.5">{u.title}</h3>
+                <p className="text-sm text-[var(--color-muted-foreground)] leading-relaxed">{u.desc}</p>
+              </Link>
             ))}
           </div>
         </div>
