@@ -9,9 +9,15 @@
  */
 'use client';
 
-import { motion, AnimatePresence } from 'framer-motion';
+import dynamic from 'next/dynamic';
 import { Download, Apple, Monitor, Smartphone } from 'lucide-react';
-import { IOSInstallModal } from '@/components/pwa/ios-install-modal';
+// The iOS guide modal (and its animation library) loads only when an
+// iOS visitor actually taps the button — it has no place in the
+// first-load bundle of every page that renders the footer.
+const IOSInstallModal = dynamic(
+  () => import('@/components/pwa/ios-install-modal').then((m) => m.IOSInstallModal),
+  { ssr: false },
+);
 import { usePWAInstall } from '@/hooks/use-pwa-install';
 
 type PlatformConfig = {
@@ -64,18 +70,10 @@ export function FooterInstallButton() {
 
   return (
     <>
-      <AnimatePresence>
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 8 }}
-          transition={{ duration: 0.35 }}
-        >
-          <motion.button
+      <div>
+          <button
             onClick={handleClick}
-            whileHover={{ scale: 1.03, y: -1 }}
-            whileTap={{ scale: 0.97 }}
-            className="group flex items-center gap-3 px-5 py-3 rounded-2xl border border-primary/30 bg-primary hover:bg-primary hover:border-primary transition-all duration-300 shadow-sm hover:shadow-md"
+            className="group flex items-center gap-3 px-5 py-3 rounded-2xl border border-primary/30 bg-primary hover:bg-primary hover:border-primary transition-all duration-300 shadow-sm hover:shadow-md hover:scale-[1.03] hover:-translate-y-px active:scale-[0.97]"
             aria-label={label}
           >
             {/* Animated pulse dot */}
@@ -97,12 +95,11 @@ export function FooterInstallButton() {
                 {sublabel}
               </p>
             </div>
-          </motion.button>
-        </motion.div>
-      </AnimatePresence>
+          </button>
+      </div>
 
       {/* iOS guide modal — only reachable on iOS devices */}
-      <IOSInstallModal open={showIOSModal} onClose={closeIOSModal} />
+      {showIOSModal && <IOSInstallModal open={showIOSModal} onClose={closeIOSModal} />}
     </>
   );
 }

@@ -7,7 +7,7 @@ import { Footer } from "@/components/Footer";
 import { CookieConsent } from "@/components/CookieConsent";
 import { ConsentScripts } from "@/components/ConsentScripts";
 import { PwaRegister } from "@/components/PwaRegister";
-import { PaddleWarmer } from "@/components/PaddleWarmer";
+import { RouteScopedScripts } from "@/components/RouteScopedScripts";
 import {
   SITE_NAME,
   SITE_DESCRIPTION,
@@ -68,29 +68,19 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        {/* Paddle checkout — warm the CDN connection + script early so the
-            overlay is ready by the time the user reaches Subscribe. The
-            script URL must match @paddle/paddle-js's PaddleBillingCDNUrl
-            exactly, or the browser fetches it twice. */}
-        <link rel="preconnect" href="https://cdn.paddle.com" />
-        <link
-          rel="preload"
-          as="script"
-          href="https://cdn.paddle.com/paddle/v2/paddle.js"
-        />
+        {/* Paddle.js is warmed only on billing-intent routes and the
+            AdSense script only on public marketing/calculator/blog
+            routes — see RouteScopedScripts. Neither loads on the
+            dashboard or auth screens. */}
         <link rel="manifest" href="/manifest.json" />
         <meta name="theme-color" content="#22c55e" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
         <meta name="apple-mobile-web-app-title" content="GetProfitCalc" />
         <link rel="apple-touch-icon" href="/getprofitcalc.png" />
-        {/* Google AdSense verification */}
+        {/* Google AdSense verification (meta only; the script itself is
+            route-scoped in RouteScopedScripts) */}
         <meta name="google-adsense-account" content="ca-pub-4860681021797211" />
-        <script
-          async
-          src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4860681021797211"
-          crossOrigin="anonymous"
-        />
       </head>
       <body suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} min-h-screen flex flex-col bg-[var(--color-background)] text-[var(--color-foreground)] antialiased`}>
         <JsonLd data={[buildOrganizationJsonLd(), buildWebSiteJsonLd()]} />
@@ -108,10 +98,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <Footer />
           <CookieConsent />
           <PwaRegister />
-          {/* Warm Paddle.js on first app mount — the singleton in
-              @/lib/paddle-init downloads the script once and shares the
-              instance across navigations. */}
-          <PaddleWarmer />
+          <RouteScopedScripts />
         </Providers>
       </body>
     </html>

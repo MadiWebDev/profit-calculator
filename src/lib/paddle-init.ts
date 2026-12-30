@@ -6,8 +6,8 @@
  * landed on a billing page and clicked Subscribe within ~1s hit
  * "Paddle is still loading" — the click errored instead of waiting.
  *
- * Fix: one module-level init promise, started as early as possible
- * (PaddleWarmer in the root layout) and shared across navigations.
+ * Fix: one module-level init promise, warmed on billing-intent routes
+ * (RouteScopedScripts) and shared across navigations.
  *   - warmPaddle() starts the download + initialise once; later calls
  *     reuse the in-flight promise and attach the Retain customer id
  *     via Paddle.Update() when it becomes known.
