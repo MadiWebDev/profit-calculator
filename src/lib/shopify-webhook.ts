@@ -24,10 +24,12 @@ export function recomputeProfitAfterRefund(order: {
   shippingCost: number;
   transactionFees: number;
   adSpendAllocated: number;
+  /** Extended/other costs already folded by the caller (see profit-extended). */
+  otherCosts?: number;
 }): { netRevenue: number; netProfit: number; profitMargin: number } {
   const netRevenue = order.grossRevenue - order.refundAmount - order.chargebackAmount;
   const netProfit =
-    netRevenue - order.totalCogs - order.shippingCost - order.transactionFees - order.adSpendAllocated;
+    netRevenue - order.totalCogs - order.shippingCost - order.transactionFees - order.adSpendAllocated - (order.otherCosts ?? 0);
   return {
     netRevenue: Math.round(netRevenue * 100) / 100,
     netProfit: Math.round(netProfit * 100) / 100,

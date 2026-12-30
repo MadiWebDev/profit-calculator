@@ -2,6 +2,7 @@ import mongoose, { Schema, Document, model, models } from "mongoose";
 
 export interface IOrderLineItem {
   productId?: string;
+  variantId?: string;
   sku?: string;
   name: string;
   quantity: number;
@@ -31,6 +32,8 @@ export interface IOrder extends Document {
   transactionFees: number;  // platform + payment fees
   taxes: number;            // taxes collected
   refundAmount: number;
+  /** Platform refund ids already folded into refundAmount (idempotency). */
+  appliedRefundIds?: string[];
   chargebackAmount: number;
   adSpendAllocated: number; // allocated ad spend for this order
   // Phase 3 extended costs (all default 0; see profit-extended.ts)
@@ -87,6 +90,7 @@ export interface IOrder extends Document {
 
 const LineItemSchema = new Schema<IOrderLineItem>({
   productId: String,
+  variantId: String,
   sku: String,
   name: { type: String, required: true },
   quantity: { type: Number, required: true, default: 1 },
@@ -119,6 +123,7 @@ const OrderSchema = new Schema<IOrder>(
     transactionFees: { type: Number, default: 0 },
     taxes: { type: Number, default: 0 },
     refundAmount: { type: Number, default: 0 },
+    appliedRefundIds: { type: [String], default: [] },
     chargebackAmount: { type: Number, default: 0 },
     adSpendAllocated: { type: Number, default: 0 },
     packagingCost: { type: Number, default: 0 },

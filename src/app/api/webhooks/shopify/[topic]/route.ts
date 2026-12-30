@@ -26,6 +26,7 @@ import StoreModel from "@/models/Store";
 import OrderModel from "@/models/Order";
 import ProductModel from "@/models/Product";
 import {
+  applyShopifyRefund,
   mapShopifyStatus,
   upsertShopifyOrder,
   type ShopifyOrder,
@@ -38,7 +39,7 @@ import { sendGdprExportEmail } from "@/lib/email";
 import TeamModel from "@/models/Team";
 import UserModel from "@/models/User";
 import { logger, toLogError } from "@/lib/logger";
-import { verifyShopifyHmac, recomputeProfitAfterRefund } from "@/lib/shopify-webhook";
+import { verifyShopifyHmac } from "@/lib/shopify-webhook";
 
 const ALLOWED_TOPICS = new Set([
   "customers-data_request",
@@ -314,67 +315,56 @@ export async function POST(req: Request, { params }: RouteParams) {
       }
 
       case "refunds-create": {
-        // payload: { order_id, transactions: [{ amount }] }
+        // payload: { id (refund id), order_id, transactions: [{ id, amount }] }
         const orderId = payload.order_id as number | undefined;
-        const transactions = (payload.transactions as { amount?: string }[] | undefined) ?? [];
+        const transactions =
+          (payload.transactions as { id?: number; amount?: string }[] | undefined) ?? [];
         const store = await StoreModel.findOne({
           domain: shopDomain,
           platform: "shopify",
           isActive: true,
         });
         if (store && orderId) {
-          const refundDelta = transactions.reduce((s, t) => {
-            const n = parseFloat(t.amount ?? "0");
+          const refundDelta = transactions.reduce((s, tx) => {
+            const n = parseFloat(tx.amount ?? "0");
             return s + (Number.isFinite(n) ? n : 0);
           }, 0);
           if (refundDelta > 0) {
-            // Increment first, then recompute profit from the stored row so
-            // a redelivery (deduped above) or a concurrent refund cannot
-            // double-count: profit is always derived, never incremented.
-            await OrderModel.findOneAndUpdate(
-              {
-                teamId: store.teamId,
-                storeId: store._id,
-                externalId: String(orderId),
-              },
-              { $inc: { refundAmount: refundDelta } }
-            );
-            const order = await OrderModel.findOne({
-              teamId: store.teamId,
+            // Idempotent per refund id (atomic claim in applyShopifyRefund):
+            // an orders/updated that already set the absolute refund total
+            // records the same id, so this delivery cannot double-count,
+            // and a partial refund no longer forces status "refunded".
+            const refundId =
+              payload.id != null
+                ? String(payload.id)
+                : transactions.some((tx) => tx.id != null)
+                  ? `tx:${transactions.map((tx) => tx.id).join(",")}`
+                  : null;
+            const applied = await applyShopifyRefund({
+              teamId: store.teamId as mongoose.Types.ObjectId,
               storeId: store._id,
-              externalId: String(orderId),
-            }).lean();
-            if (order) {
-              const recomputed = recomputeProfitAfterRefund({
-                grossRevenue: order.grossRevenue ?? 0,
-                refundAmount: order.refundAmount ?? 0,
-                chargebackAmount: order.chargebackAmount ?? 0,
-                totalCogs: order.totalCogs ?? 0,
-                shippingCost: order.shippingCost ?? 0,
-                transactionFees: order.transactionFees ?? 0,
-                adSpendAllocated: order.adSpendAllocated ?? 0,
-              });
-              await OrderModel.updateOne(
-                { _id: order._id },
-                { $set: { ...recomputed, status: "refunded" } }
-              );
-            }
-            logger.info("shopify refund webhook applied", { orderId });
-            // Phase 9a: refund notification (never includes tracking).
-            const teamIdForRefundNotify = (store.teamId as mongoose.Types.ObjectId).toString();
-            after(async () => {
-              try {
-                const { sendOrderNotification } = await import("@/lib/notify-server");
-                const saved = await OrderModel.findOne({
-                  teamId: teamIdForRefundNotify,
-                  storeId: store._id,
-                  externalId: String(orderId),
-                }).select("_id").lean();
-                if (saved) await sendOrderNotification(saved._id.toString(), teamIdForRefundNotify, "refund_issued");
-              } catch (e) {
-                logger.warn("refund notification after webhook failed (non-fatal)", {}, toLogError(e));
-              }
+              orderExternalId: String(orderId),
+              refundId,
+              amount: refundDelta,
             });
+            logger.info("shopify refund webhook applied", { orderId, applied });
+            if (applied) {
+              // Phase 9a: refund notification (never includes tracking).
+              const teamIdForRefundNotify = (store.teamId as mongoose.Types.ObjectId).toString();
+              after(async () => {
+                try {
+                  const { sendOrderNotification } = await import("@/lib/notify-server");
+                  const saved = await OrderModel.findOne({
+                    teamId: teamIdForRefundNotify,
+                    storeId: store._id,
+                    externalId: String(orderId),
+                  }).select("_id").lean();
+                  if (saved) await sendOrderNotification(saved._id.toString(), teamIdForRefundNotify, "refund_issued");
+                } catch (e) {
+                  logger.warn("refund notification after webhook failed (non-fatal)", {}, toLogError(e));
+                }
+              });
+            }
           }
         }
         break;

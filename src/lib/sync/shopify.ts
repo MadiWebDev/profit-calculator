@@ -20,10 +20,17 @@ import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import StoreModel from "@/models/Store";
 import OrderModel from "@/models/Order";
-import ProductModel from "@/models/Product";
 import { fetchVariantCostsSafe, fetchShopInfo } from "@/lib/shopify-graphql";
 import { safeDecrypt } from "@/lib/encryption";
 import { calcOrderProfit } from "@/lib/profit-engine";
+import { extendedOtherCosts } from "@/lib/profit-extended";
+import { recomputeProfitAfterRefund } from "@/lib/shopify-webhook";
+import {
+  buildCogsResolver,
+  loadCogsRates,
+  loadCogsResolver,
+  type CogsResolver,
+} from "@/lib/cogs";
 import { parseUtmFromLandingSite } from "@/lib/meta-ads-hardening";
 import { logger, toLogError } from "@/lib/logger";
 import {
@@ -62,7 +69,7 @@ export interface ShopifyOrder {
   total_tax: string;
   financial_status: string;
   cancelled_at?: string | null;
-  refunds?: { transactions?: { amount?: string }[] }[];
+  refunds?: { id?: number; transactions?: { id?: number; amount?: string }[] }[];
   line_items?: {
     product_id?: number;
     sku?: string;
@@ -217,26 +224,32 @@ export async function syncShopifyStore(
   
     const tracker = await resolveOrderCapTracker(teamId, options);
 
-    // COGS fallback (Phase 2): Shopify variant "cost per item" via GraphQL,
-    // merged over any merchant-entered variant COGS already in the DB.
-    // Best-effort: a GraphQL failure leaves COGS at the DB values (or 0),
-    // and the COGS editor / backfill job can still fill them later.
-    const cogsByVariant = new Map<string, number>();
-    try {
-      const products = await ProductModel.find({ storeId: store._id, teamId: store.teamId })
-        .select("variantCogs defaultCogs")
-        .lean();
-      for (const prod of products) {
-        for (const v of prod.variantCogs ?? []) cogsByVariant.set(v.variantId, v.cogs);
-      }
-    } catch (e) {
-      logger.warn("shopify cogs map from DB failed (continuing with GraphQL only)", {}, toLogError(e));
-    }
+    // COGS resolution (lib/cogs): landed-cost rules > variant COGS >
+    // product rule > defaultCogs > SKU > Shopify GraphQL variant cost,
+    // currency-aware (converted or skipped, never applied 1:1 across
+    // currencies). Best-effort: failures leave COGS at 0 for the COGS
+    // editor / backfill to fill later — never an invented cost.
+    let gqlCosts = new Map<string, number>();
     if (store.domain) {
-      const gqlCosts = await fetchVariantCostsSafe(store.domain, accessToken);
-      for (const [variantId, cost] of gqlCosts) {
-        if (!cogsByVariant.has(variantId)) cogsByVariant.set(variantId, cost);
-      }
+      gqlCosts = await fetchVariantCostsSafe(store.domain, accessToken);
+    }
+    let cogsResolver: CogsResolver;
+    try {
+      cogsResolver = await loadCogsResolver({
+        teamId,
+        storeId,
+        shopifyVariantCosts: gqlCosts,
+        shopCurrency: store.currency ?? null,
+      });
+    } catch (e) {
+      logger.warn("shopify cogs resolver load failed (GraphQL costs only)", {}, toLogError(e));
+      cogsResolver = buildCogsResolver({
+        rules: [],
+        products: [],
+        shopifyVariantCosts: gqlCosts,
+        shopCurrency: store.currency ?? null,
+        rates: await loadCogsRates(),
+      });
     }
 
     let truncated = false;
@@ -266,7 +279,7 @@ export async function syncShopifyStore(
             store._id.toString(),
             teamId,
             store.currency ?? "USD",
-            cogsByVariant
+            cogsResolver
           );
           result.synced++;
         } catch (e) {
@@ -356,8 +369,33 @@ export async function upsertShopifyOrder(
   storeId: string,
   teamId: string,
   storeCurrency: string,
-  cogsByVariant: Map<string, number> = new Map()
+  cogsSource?: Map<string, number> | CogsResolver
 ): Promise<void> {
+  // Webhook deliveries pass no source: load the store resolver so
+  // defaultCogs / landed-cost rules apply there too, not just in sync.
+  // A plain Map is the legacy variant-cost map (shop currency).
+  const resolver: CogsResolver =
+    cogsSource && !(cogsSource instanceof Map)
+      ? cogsSource
+      : cogsSource instanceof Map && cogsSource.size > 0
+        ? buildCogsResolver({
+            rules: [],
+            products: [],
+            shopifyVariantCosts: cogsSource,
+            shopCurrency: storeCurrency,
+            rates:
+              (order.currency || storeCurrency) === storeCurrency
+                ? null
+                : await loadCogsRates(),
+          })
+        : await loadCogsResolver({
+            teamId,
+            storeId,
+            shopCurrency: storeCurrency,
+            orderCurrency: order.currency || storeCurrency,
+          }).catch(() =>
+            buildCogsResolver({ rules: [], products: [], rates: null })
+          );
   // Money contract (see profit-engine.ts): grossRevenue is tax-exclusive and
   // already net of discounts; discounts/shippingRevenue/taxes are memos.
   const taxes = p(order.total_tax);
@@ -366,20 +404,67 @@ export async function upsertShopifyOrder(
   const shippingRevenue = p(order.total_shipping_price_set?.shop_money?.amount);
   const currency = order.currency || storeCurrency;
 
-  const refundAmount = (order.refunds ?? []).reduce(
+  const teamOid = new mongoose.Types.ObjectId(teamId);
+  const storeOid = new mongoose.Types.ObjectId(storeId);
+  const key = { teamId: teamOid, storeId: storeOid, externalId: String(order.id) };
+
+  // Partial-merge (like sync/order-upsert): Shopify's order payload does
+  // not carry merchant-entered shippingCost / transactionFees /
+  // adSpendAllocated / chargebacks / extended costs. Re-sync must
+  // preserve those, never hard-write 0 over them.
+  const existing = await OrderModel.findOne(key).lean();
+
+  // Refunds: the payload total is absolute, and the refund ids in it are
+  // recorded so a refunds/create delivery for the same refund cannot
+  // increment on top. If a refunds/create already claimed a refund this
+  // (stale) payload does not list yet, keep the larger stored total and
+  // the union of ids instead of overwriting the claim away.
+  const payloadRefundIds = (order.refunds ?? [])
+    .map((r) => (r.id != null ? String(r.id) : null))
+    .filter((v): v is string => v !== null);
+  const payloadRefundAmount = (order.refunds ?? []).reduce(
     (sum, r) =>
-      sum + (r.transactions ?? []).reduce((s, t) => s + p(t.amount), 0),
+      sum + (r.transactions ?? []).reduce((s, tx) => s + p(tx.amount), 0),
     0
   );
+  const existingRefundIds: string[] = existing?.appliedRefundIds ?? [];
+  const unlistedClaim = existingRefundIds.some(
+    (id) => !payloadRefundIds.includes(id)
+  );
+  const refundAmount =
+    unlistedClaim && (existing?.refundAmount ?? 0) > payloadRefundAmount
+      ? (existing?.refundAmount ?? 0)
+      : payloadRefundAmount;
+  const appliedRefundIds = [...new Set([...existingRefundIds, ...payloadRefundIds])];
 
-  // COGS fallback chain: merchant variant COGS / Shopify variant cost
-  // (passed in) → 0, which the COGS editor and backfill job can fix later.
-  // Never invent a cost: an unknown variant honestly reports 0.
+  // COGS: resolver (rules/defaultCogs/variant/GraphQL, currency-aware)
+  // -> previously stored line COGS -> 0. Never invent a cost: an unknown
+  // variant honestly reports 0, and a re-sync with no COGS source must
+  // not wipe COGS a merchant/backfill already set.
+  const existingLineCogs = new Map<string, number>();
+  for (const li of existing?.lineItems ?? []) {
+    if (li.cogs > 0) {
+      existingLineCogs.set(`${li.productId ?? ""}|${li.sku ?? ""}|${li.name}`, li.cogs);
+    }
+  }
   const lineItems = (order.line_items ?? []).map((li) => {
-    const variantKey = li.variant_id ? String(li.variant_id) : "";
-    const cogs = variantKey ? (cogsByVariant.get(variantKey) ?? 0) : 0;
+    const resolved = resolver.resolve(
+      {
+        productId: li.product_id ? String(li.product_id) : null,
+        variantId: li.variant_id ? String(li.variant_id) : null,
+        sku: li.sku ?? null,
+      },
+      currency
+    );
+    const cogs =
+      resolved > 0
+        ? resolved
+        : (existingLineCogs.get(
+            `${li.product_id ? String(li.product_id) : ""}|${li.sku ?? ""}|${li.title}`
+          ) ?? 0);
     return {
       productId: li.product_id ? String(li.product_id) : undefined,
+      variantId: li.variant_id ? String(li.variant_id) : undefined,
       sku: li.sku ?? undefined,
       name: li.title,
       quantity: li.quantity,
@@ -389,26 +474,33 @@ export async function upsertShopifyOrder(
       totalCogs: cogs * li.quantity,
     };
   });
-  const totalCogs = lineItems.reduce((sum, li) => sum + li.totalCogs, 0);
+  const incomingTotalCogs = lineItems.reduce((sum, li) => sum + li.totalCogs, 0);
+  const totalCogs =
+    incomingTotalCogs > 0 ? incomingTotalCogs : (existing?.totalCogs ?? 0);
+
+  const shippingCost = existing?.shippingCost ?? 0;
+  const transactionFees = existing?.transactionFees ?? 0;
+  const adSpendAllocated = existing?.adSpendAllocated ?? 0;
+  const chargebackAmount = existing?.chargebackAmount ?? 0;
 
   const profit = calcOrderProfit({
     grossRevenue,
     discounts,
     shippingRevenue,
-    shippingCost: 0,
+    shippingCost,
     totalCogs,
-    transactionFees: 0,
+    transactionFees,
     taxes,
     refundAmount,
-    chargebackAmount: 0,
-    adSpendAllocated: 0,
+    chargebackAmount,
+    adSpendAllocated,
+    // Extended/other costs stay in their own fields; they still reduce
+    // stored netProfit (shared breakdown, lib/profit-extended).
+    otherCosts: existing ? extendedOtherCosts(existing) : 0,
   });
 
-  const teamOid = new mongoose.Types.ObjectId(teamId);
-  const storeOid = new mongoose.Types.ObjectId(storeId);
-
   await OrderModel.findOneAndUpdate(
-    { teamId: teamOid, storeId: storeOid, externalId: String(order.id) },
+    key,
     {
       $set: {
         storeId: storeOid,
@@ -421,13 +513,14 @@ export async function upsertShopifyOrder(
         discounts,
         netRevenue: profit.netRevenue,
         totalCogs,
-        shippingCost: 0,
+        shippingCost,
         shippingRevenue,
-        transactionFees: 0,
+        transactionFees,
         taxes,
         refundAmount,
-        chargebackAmount: 0,
-        adSpendAllocated: 0,
+        appliedRefundIds,
+        chargebackAmount,
+        adSpendAllocated,
         netProfit: profit.netProfit,
         profitMargin: profit.netMargin,
         lineItems,
@@ -453,6 +546,71 @@ export async function upsertShopifyOrder(
     },
     { upsert: true }
   );
+}
+
+/**
+ * Apply one Shopify refund (refunds/create) idempotently per refund id.
+ *
+ * The claim is atomic: the increment only happens when the refund id is
+ * not already in appliedRefundIds, so a redelivery, or an
+ * orders/updated that already set the absolute total (and recorded the
+ * id), cannot double-count. A partial refund keeps the order's status;
+ * only a refund covering the full charged total marks it refunded.
+ * Returns true when this call applied the refund.
+ */
+export async function applyShopifyRefund(args: {
+  teamId: string | mongoose.Types.ObjectId;
+  storeId: string | mongoose.Types.ObjectId;
+  orderExternalId: string;
+  refundId: string | null;
+  amount: number;
+}): Promise<boolean> {
+  const { orderExternalId, refundId, amount } = args;
+  if (!(amount > 0)) return false;
+  const key = {
+    teamId: new mongoose.Types.ObjectId(String(args.teamId)),
+    storeId: new mongoose.Types.ObjectId(String(args.storeId)),
+    externalId: orderExternalId,
+  };
+
+  const claimed = refundId
+    ? await OrderModel.findOneAndUpdate(
+        { ...key, appliedRefundIds: { $ne: refundId } },
+        { $inc: { refundAmount: amount }, $addToSet: { appliedRefundIds: refundId } },
+        { returnDocument: "after" }
+      ).lean()
+    : await OrderModel.findOneAndUpdate(
+        key,
+        { $inc: { refundAmount: amount } },
+        { returnDocument: "after" }
+      ).lean();
+  if (!claimed) return false; // unknown order, or refund already applied
+
+  const recomputed = recomputeProfitAfterRefund({
+    grossRevenue: claimed.grossRevenue ?? 0,
+    refundAmount: claimed.refundAmount ?? 0,
+    chargebackAmount: claimed.chargebackAmount ?? 0,
+    totalCogs: claimed.totalCogs ?? 0,
+    shippingCost: claimed.shippingCost ?? 0,
+    transactionFees: claimed.transactionFees ?? 0,
+    adSpendAllocated: claimed.adSpendAllocated ?? 0,
+    otherCosts: extendedOtherCosts(claimed),
+  });
+  const chargedTotal = (claimed.grossRevenue ?? 0) + (claimed.taxes ?? 0);
+  const fullyRefunded =
+    chargedTotal > 0 && (claimed.refundAmount ?? 0) >= chargedTotal - 0.005;
+  await OrderModel.updateOne(
+    { _id: claimed._id },
+    {
+      $set: {
+        ...recomputed,
+        ...(fullyRefunded && claimed.status !== "cancelled"
+          ? { status: "refunded" as const }
+          : {}),
+      },
+    }
+  );
+  return true;
 }
 
 export { SHOPIFY_API_VERSION };
