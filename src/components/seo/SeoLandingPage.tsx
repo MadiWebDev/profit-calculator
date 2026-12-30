@@ -4,53 +4,63 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { SeoPage } from "@/lib/seo-pages";
 import { SEO_PAGES } from "@/lib/seo-pages";
+import { JsonLd } from "@/components/seo/JsonLd";
+import {
+  BASE_URL,
+  WEBSITE_ID,
+  buildBreadcrumbJsonLd,
+  buildFaqJsonLd,
+} from "@/lib/seo";
 
-function JsonLd({ page, path }: { page: SeoPage; path: string }) {
-  const base = "https://getprofitcalc.com";
+function LandingJsonLd({ page, path }: { page: SeoPage; path: string }) {
+  // WebPage + the visible Home > <page> breadcrumb + FAQPage for the
+  // FAQ section rendered below (same source array, so they cannot
+  // drift). No ratings: there is no verified review corpus.
   const graph: Record<string, unknown>[] = [
     {
       "@context": "https://schema.org",
       "@type": "WebPage",
       name: page.title,
       description: page.description,
-      url: `${base}${path}`,
+      url: `${BASE_URL}${path}`,
       inLanguage: "en",
+      isPartOf: { "@id": WEBSITE_ID },
     },
-    {
-      "@context": "https://schema.org",
-      "@type": "BreadcrumbList",
-      itemListElement: [
-        { "@type": "ListItem", position: 1, name: "Home", item: base },
-        { "@type": "ListItem", position: 2, name: page.h1, item: `${base}${path}` },
-      ],
-    },
+    buildBreadcrumbJsonLd([
+      { name: "Home", path: "/" },
+      { name: page.h1, path },
+    ]),
   ];
-  if (page.faqs.length > 0) {
-    graph.push({
-      "@context": "https://schema.org",
-      "@type": "FAQPage",
-      mainEntity: page.faqs.map((f) => ({
-        "@type": "Question",
-        name: f.q,
-        acceptedAnswer: { "@type": "Answer", text: f.a },
-      })),
-    });
-  }
-  return (
-    <script
-      type="application/ld+json"
-      dangerouslySetInnerHTML={{ __html: JSON.stringify(graph) }}
-    />
-  );
+  if (page.faqs.length > 0) graph.push(buildFaqJsonLd(page.faqs));
+  return <JsonLd data={graph} />;
 }
 
+// Landing (automatic tracker intent) -> free calculator (one-off manual
+// intent): keeps the two from cannibalising each other and gives every
+// landing a contextual tool link. Slugs must exist in src/config/calculators.
+const CALCULATOR_FOR_LANDING: Record<string, { href: string; label: string }> = {
+  "shopify-profit-calculator": { href: "/calculators/shopify-profit", label: "Free Shopify profit calculator" },
+  "shopify-net-profit-tracker": { href: "/calculators/shopify-profit", label: "Free Shopify profit calculator" },
+  "shopify-cogs-tracker": { href: "/calculators/profit-margin", label: "Free profit margin calculator" },
+  "dropshipping-profit-tracker": { href: "/calculators/dropshipping-profit", label: "Free dropshipping profit calculator" },
+  "shopify-ad-spend-profit-tracker": { href: "/calculators/meta-ads-roas", label: "Free Meta Ads ROAS calculator" },
+  "shopify-profit-analytics": { href: "/calculators/profit-margin", label: "Free profit margin calculator" },
+  "shopify-profit-and-loss-report": { href: "/calculators/break-even-point", label: "Free break-even calculator" },
+  "vat-shopify-profit-tracking": { href: "/calculators/tax-on-sale", label: "Free tax on sale calculator" },
+  "cod-profit-tracking-shopify": { href: "/calculators/shopify-profit", label: "Free Shopify profit calculator" },
+  "sellerboard-alternative": { href: "/calculators/amazon-fba-profit", label: "Free Amazon FBA profit calculator" },
+  "best-shopify-profit-tracker": { href: "/calculators/shopify-profit", label: "Free Shopify profit calculator" },
+  "shopify-profit-tracker-vs-spreadsheet": { href: "/calculators/shopify-profit", label: "Free Shopify profit calculator" },
+};
+
 export default function SeoLandingPage({ page, path }: { page: SeoPage; path: string }) {
+  const calculator = CALCULATOR_FOR_LANDING[page.slug];
   const related = page.related
     .map((slug) => SEO_PAGES[slug])
     .filter((p): p is SeoPage => Boolean(p));
   return (
     <div className="bg-[var(--color-background)]">
-      <JsonLd page={page} path={path} />
+      <LandingJsonLd page={page} path={path} />
       {/* Breadcrumb */}
       <nav aria-label="Breadcrumb" className="mx-auto max-w-5xl px-4 sm:px-6 pt-6 text-sm text-[var(--color-muted-foreground)]">
         <Link href="/" className="hover:underline">Home</Link>
@@ -70,6 +80,11 @@ export default function SeoLandingPage({ page, path }: { page: SeoPage; path: st
             <Button asChild size="lg" variant="outline">
               <Link href="/pricing">See pricing</Link>
             </Button>
+            {calculator && (
+              <Button asChild size="lg" variant="outline">
+                <Link href={calculator.href}>{calculator.label}</Link>
+              </Button>
+            )}
           </div>
           <p className="mt-4 text-sm text-[var(--color-muted-foreground)]">
             Connects to Shopify in minutes. CSV import for historical orders. No spreadsheet wrangling.
@@ -149,7 +164,7 @@ export default function SeoLandingPage({ page, path }: { page: SeoPage; path: st
           <div className="mt-4 flex flex-wrap gap-2">
             {related.map((r) => (
               <Button key={r.slug} asChild variant="outline" size="sm">
-                <Link href={`/${r.slug}`}>{r.h1}</Link>
+                <Link href={`/${r.slug}`}>{r.title}</Link>
               </Button>
             ))}
           </div>

@@ -81,7 +81,7 @@ export const SEO_PAGES: Record<string, SeoPage> = {
     ],
     steps: STEPS_STANDARD,
     faqs: [
-      { q: "Is GetProfitCalc only for Shopify?", a: "No. Shopify connects by OAuth with automatic order sync and webhooks, and Amazon, Etsy, eBay, WooCommerce, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce are also supported, plus CSV import for historical orders. A platform shows as Upcoming until its connection keys are deployed." },
+      { q: "Is GetProfitCalc only for Shopify?", a: "Shopify and WooCommerce connect today, and CSV import covers historical orders and any other platform. Amazon, Etsy, eBay, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce are Upcoming: they show an Upcoming badge on the connect screen and cannot be connected until their connection keys are deployed." },
       { q: "Which use case benefits most?", a: "Any store where costs are spread across suppliers, shipping, fees, and ads. If you only need a revenue total, Shopify already shows that. GetProfitCalc exists for the profit underneath it." },
       FAQ_TRIAL,
       FAQ_SWITCH,
@@ -102,7 +102,7 @@ export const SEO_PAGES: Record<string, SeoPage> = {
       { title: "Every cost in one place", desc: "COGS, shipping, transaction fees, discounts, refunds, and ad spend are all deducted, so the headline number is profit kept, not revenue." },
       { title: "Ad profit by campaign and creative", desc: "UTM attribution across Meta, Google, and TikTok connects spend to the orders it produced, including creative-level views." },
       { title: "Reports you can send", desc: "Scheduled reports (CSV on every plan, PDF on Growth and Pro), shared views, and exports mean the numbers leave the dashboard and reach clients, partners, and accountants." },
-      { title: "Multi-platform, CSV for the rest", desc: "Shopify, Amazon, Etsy, eBay, WooCommerce and more, with CSV import for historical orders and stores on other platforms. A platform shows as Upcoming until its connection keys are deployed." },
+      { title: "Shopify + WooCommerce live, more Upcoming", desc: "Shopify and WooCommerce connect today, with CSV import for historical orders and other platforms. Amazon, Etsy, eBay, Walmart, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce are Upcoming until their connection keys are deployed — the connect screen says so instead of pretending they are live." },
       { title: "Built for teams and agencies", desc: "Team roles, client workspaces, audit logs, and an API support stores that outgrow a single-user spreadsheet." },
     ],
     steps: STEPS_STANDARD,
@@ -311,9 +311,9 @@ export const SEO_PAGES: Record<string, SeoPage> = {
   },
   "shopify-profit-calculator": {
     slug: "shopify-profit-calculator",
-    title: "Shopify Profit Calculator & Tracker",
+    title: "Shopify Profit Tracker — Automatic Net Profit per Order",
     description:
-      "Calculate your true Shopify profit: revenue minus COGS, fees, shipping, discounts, refunds, and ad spend — per order and per product, automatically.",
+      "Track true Shopify net profit automatically: revenue minus COGS, fees, shipping, discounts, refunds, and ad spend — per order and per product, from synced orders. For a one-off manual check, use the free Shopify profit calculator.",
     eyebrow: "Shopify profit calculator",
     h1: "Your Shopify profit, calculated the honest way",
     intro:
@@ -331,6 +331,7 @@ export const SEO_PAGES: Record<string, SeoPage> = {
       { q: "How is true net profit calculated?", a: "Revenue minus product COGS, shipping costs, transaction and other fees, discounts, refunds, and allocated ad spend, per order. Totals are the sum of per-order profit, so they can always be traced back." },
       { q: "Do I have to enter COGS manually?", a: "COGS is set per product once, then applied to every order containing it. Bulk and CSV options exist for large catalogues." },
       { q: "Does it handle refunds and cancelled orders?", a: "Yes. Refunds reduce profit on the affected orders, and cancelled orders are excluded from profit totals." },
+      { q: "What is the difference between this tracker and the free Shopify profit calculator?", a: "The free calculator answers a one-off question for a single product or order you type in. This tracker connects to your Shopify store and calculates net profit automatically for every real order, including refunds, discounts, and ad spend — so it stays correct as orders change." },
       FAQ_TRIAL,
     ],
     related: ["shopify-profit-analytics", "shopify-net-profit-tracker", "shopify-cogs-tracker", "best-shopify-profit-tracker"],
@@ -415,7 +416,7 @@ export const SEO_PAGES: Record<string, SeoPage> = {
       FAQ_TRIAL,
       FAQ_SWITCH,
     ],
-    related: ["shopify-profit-calculator", "shopify-profit-analytics", "shopify-net-profit-tracker", "multi-store-profit-tracking"],
+    related: ["shopify-profit-calculator", "shopify-profit-analytics", "shopify-net-profit-tracker", "multi-store-profit-tracking", "vat-shopify-profit-tracking"],
   },
   "shopify-ad-spend-profit-tracker": {
     slug: "shopify-ad-spend-profit-tracker",
@@ -560,6 +561,7 @@ export const SEO_PAGES: Record<string, SeoPage> = {
       { q: "Does GetProfitCalc integrate directly with Printful?", a: "No. Printful products are tracked as Shopify orders: they sync from Shopify, and you set their Printful base cost as COGS. There is no native Printful API sync, and this page does not claim one." },
       { q: "How do I handle different base costs per variant?", a: "COGS is set per product variant, so a hoodie and a tee, or different print areas with different base costs, each carry their own cost." },
       { q: "What about Printful shipping fees?", a: "Record shipping costs in GetProfitCalc's cost settings so they are deducted alongside base cost and platform fees." },
+      { q: "Printful base costs change by print area and placement. How do I keep COGS right?", a: "Set COGS per variant, not per product: a front-only tee and a front-and-back tee are different variants with different base costs. When Printful changes a base price, update that variant once in the COGS hub and every later order uses the new cost." },
       FAQ_TRIAL,
     ],
     related: ["printify-profit-tracker", "dropshipping-profit-tracker", "shopify-profit-calculator", "shopify-cogs-tracker"],
@@ -590,6 +592,7 @@ export const SEO_PAGES: Record<string, SeoPage> = {
       { q: "Does GetProfitCalc integrate directly with Printify?", a: "No. Printify products are tracked as Shopify orders: they sync from Shopify, and you set their Printify base cost as COGS. There is no native Printify API sync, and this page does not claim one." },
       { q: "My Printify costs vary by provider. How is that handled?", a: "COGS is set per product variant, so different provider costs for different variants are each recorded at their own value." },
       { q: "Can I compare designs by profit?", a: "Yes. Product profit rankings show fully-loaded profit per design, which is the right basis for deciding what to promote or retire." },
+      { q: "The same design is fulfilled by two Printify providers at different costs. What should I enter?", a: "Enter the base cost of the provider that actually fulfils each variant, per variant. If you switch a product to a cheaper or faster provider, update its COGS at the switch — break-even price and margin then reflect the new provider from that order onward, which is how you prove the switch paid off." },
       FAQ_TRIAL,
     ],
     related: ["printful-profit-tracker", "dropshipping-profit-tracker", "shopify-profit-calculator", "shopify-cogs-tracker"],
@@ -617,7 +620,7 @@ export const SEO_PAGES: Record<string, SeoPage> = {
       { title: "Compare in one dashboard", desc: "Switch between per-store and combined views, and run P&L reports per store or across the portfolio." },
     ],
     faqs: [
-      { q: "How many stores can I connect?", a: "Multiple stores are supported; check the pricing page for current plan limits on connected stores." },
+      { q: "How many stores can I connect?", a: "Free includes 1 connected store, Starter 2, Growth 5, and Pro is unlimited. CSV/manual stores do not count against the connected-store limit. Check the pricing page for full plan details." },
       { q: "Do stores share products or costs?", a: "No. Products, COGS, and cost settings are per store, so different brands with different suppliers stay correctly separated." },
       { q: "Can my team see only their store?", a: "Team roles and permissions control store access, which is designed for exactly that situation." },
       FAQ_TRIAL,
@@ -699,7 +702,7 @@ export const SEO_PAGES: Record<string, SeoPage> = {
       { title: "Courier and shipment tracking", desc: "Courier and shipment views connect fulfilment status to orders, which is where COD outcomes are decided." },
       { title: "Returns and refunds handled", desc: "Returned COD orders and refunds reduce profit on the right orders, keeping product margins honest." },
       { title: "Fees deducted", desc: "COD-related fees sit alongside transaction fees in the same calculation, so they cannot hide in a total." },
-      { title: "WhatsApp and email updates", desc: "COD tracking notifications keep customers and teams informed, reducing failed deliveries that cost margin." },
+      { title: "Order status updates", desc: "COD status tracking keeps your team informed about collection and returns, so failed deliveries that cost margin are spotted early." },
     ],
     steps: [
       { title: "Connect Shopify", desc: "COD orders sync like any Shopify order, with payment method visible for cash-flow views." },
@@ -710,6 +713,7 @@ export const SEO_PAGES: Record<string, SeoPage> = {
       { q: "How is COD profit different from prepaid profit?", a: "Prepaid profit is settled at order time. COD profit depends on collection: delivered-and-paid, returned, and never-collected orders have different profit outcomes, and GetProfitCalc models that distinction." },
       { q: "What happens to a returned COD order?", a: "It reduces profit on that order and appears in returns views, so product margins reflect the return rate instead of hiding it." },
       { q: "Do COD fees get deducted?", a: "Yes, where recorded in fee settings, COD-related fees are deducted alongside other transaction fees in profit." },
+      { q: "How do returns to origin (RTO) affect COD profit?", a: "An RTO order earns nothing but still costs outbound shipping, packaging, and often return shipping. GetProfitCalc records that RTO loss on the order, so a product with a high RTO rate shows its real margin — the number that decides whether to keep advertising it in COD markets such as Pakistan and India." },
       FAQ_TRIAL,
     ],
     related: ["multi-store-profit-tracking", "shopify-profit-calculator", "shopify-net-profit-tracker", "use-cases"],

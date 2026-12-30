@@ -4,6 +4,13 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { Locale, LocalePageCopy } from "@/lib/seo-locales";
 import { CORE_LOCALE_SLUGS } from "@/lib/seo-locales";
+import { JsonLd } from "@/components/seo/JsonLd";
+import {
+  BASE_URL,
+  WEBSITE_ID,
+  buildBreadcrumbJsonLd,
+  buildFaqJsonLd,
+} from "@/lib/seo";
 
 export default function LocaleLandingPage({
   locale,
@@ -17,46 +24,39 @@ export default function LocaleLandingPage({
   isHome?: boolean;
 }) {
   const d = locale.dict;
-  const base = "https://getprofitcalc.com";
   const related = isHome
     ? CORE_LOCALE_SLUGS.map((slug) => ({ slug, copy: d.pages[slug] }))
     : CORE_LOCALE_SLUGS.filter((slug) => `/${locale.code}/${slug}` !== path).map((slug) => ({
         slug,
         copy: d.pages[slug],
       }));
-  const graph = [
+  // WebPage + FAQPage for the FAQ section rendered below (same source
+  // array). BreadcrumbList only on sub-pages: the locale home shows a
+  // single Home link, and the old markup listed that same URL twice
+  // (positions 1 and 2 both pointed at /<locale>).
+  const graph: Record<string, unknown>[] = [
     {
       "@context": "https://schema.org",
       "@type": "WebPage",
       name: page.title,
       description: page.description,
-      url: `${base}${path}`,
+      url: `${BASE_URL}${path}`,
       inLanguage: locale.code,
-    },
-    {
-      "@context": "https://schema.org",
-      "@type": "BreadcrumbList",
-      itemListElement: [
-        { "@type": "ListItem", position: 1, name: d.breadcrumbHome, item: `${base}/${locale.code}` },
-        { "@type": "ListItem", position: 2, name: page.h1, item: `${base}${path}` },
-      ],
-    },
-    {
-      "@context": "https://schema.org",
-      "@type": "FAQPage",
-      mainEntity: d.faqs.map((f) => ({
-        "@type": "Question",
-        name: f.q,
-        acceptedAnswer: { "@type": "Answer", text: f.a },
-      })),
+      isPartOf: { "@id": WEBSITE_ID },
     },
   ];
+  if (!isHome) {
+    graph.push(
+      buildBreadcrumbJsonLd([
+        { name: d.breadcrumbHome, path: `/${locale.code}` },
+        { name: page.h1, path },
+      ]),
+    );
+  }
+  if (d.faqs.length > 0) graph.push(buildFaqJsonLd(d.faqs));
   return (
     <div className="bg-[var(--color-background)]">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(graph) }}
-      />
+      <JsonLd data={graph} />
       <nav aria-label="Breadcrumb" className="mx-auto max-w-5xl px-4 sm:px-6 pt-6 text-sm text-[var(--color-muted-foreground)]">
         <Link href={`/${locale.code}`} className="hover:underline">{d.breadcrumbHome}</Link>
         {!isHome && (
