@@ -171,6 +171,29 @@ const nextConfig: NextConfig = {
           { key: "X-Content-Type-Options", value: "nosniff" },
         ],
       },
+      {
+        // Public images are unversioned filenames (logo, PWA icons), so
+        // they get a day of fresh cache + a week of stale-while-
+        // revalidate instead of immutable — a logo change still lands
+        // within a day, and repeat visits skip the network meanwhile.
+        // (/_next/static/* is content-hashed and already immutable.)
+        source: "/:path*\\.(png|jpg|jpeg|gif|webp|avif|svg|ico)",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400, stale-while-revalidate=604800",
+          },
+        ],
+      },
+      {
+        // The service worker and manifest must always revalidate: a
+        // cached sw.js would pin users to an old worker (and its old
+        // caching rules) long after a fix ships.
+        source: "/(sw.js|manifest.json)",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=0, must-revalidate" },
+        ],
+      },
     ];
   },
 };

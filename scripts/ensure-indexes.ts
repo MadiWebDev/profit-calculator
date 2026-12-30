@@ -59,6 +59,12 @@ import "../src/models/GatewayFee";
 import "../src/models/SavedView";
 import "../src/models/ScheduledReport";
 import "../src/models/WorkspaceSettings";
+import "../src/models/FxRateSnapshot";
+import "../src/models/NotificationLog";
+import "../src/models/NotifyRule";
+import "../src/models/PlatformExpense";
+import "../src/models/SupportMessage";
+import "../src/models/ProductEvent";
 
 async function main() {
   const uri = process.env.MONGODB_URI;

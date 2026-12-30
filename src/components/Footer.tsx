@@ -6,8 +6,19 @@ import { usePathname } from "next/navigation";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { usePWAInstall } from "@/hooks/use-pwa-install";
 import { FooterInstallButton } from "./pwa/footer-install-button";
-import { CurrencyConverter } from "@/components/currency/CurrencyConverter";
-import { motion } from 'framer-motion';
+import dynamic from "next/dynamic";
+
+// Below-the-fold footer widget: keep its code (and the full currency
+// list it renders) out of every page's first-load bundle.
+const CurrencyConverter = dynamic(
+  () => import("@/components/currency/CurrencyConverter").then((m) => m.CurrencyConverter),
+  {
+    ssr: false,
+    loading: () => (
+      <div aria-hidden="true" className="h-24 rounded-xl border border-[var(--color-border)] animate-pulse" />
+    ),
+  },
+);
 import {
   DASHBOARD_FOOTER_STORAGE_KEY,
   isDashboardPath,
@@ -211,7 +222,7 @@ export function Footer() {
                 width={100}
                 height={100}
                 className="h-12 w-12 rounded-lg object-contain"
-                priority
+                sizes="48px"
               />
               <span className="text-[var(--color-foreground)]">
                 Get<span className="text-[var(--color-primary)]">Profit</span>Calc
@@ -247,16 +258,12 @@ export function Footer() {
                 View all free calculators →
               </Link>
                {/* ── PWA Install Row ──────────────────────────────────────────────── */}
-          {!isInstalled &&  <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, margin: '-50px' }}
-            transition={{ delay: 0.45, duration: 0.5 }}
+          {!isInstalled &&  <div
             className="mt-10 pt-8 border-t border-border/50 flex items-center justify-between gap-4"
           >
            
             <FooterInstallButton />
-          </motion.div> }
+          </div> }
             </div>
           </div>
         </div>

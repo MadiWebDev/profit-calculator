@@ -48,6 +48,7 @@ export function Navbar() {
               width={100}
               height={100}
               className="h-8 w-8 sm:h-12 sm:w-12 rounded-lg object-contain flex-shrink-0"
+              sizes="48px"
               priority
             />
             <span className="text-[var(--color-foreground)] truncate">

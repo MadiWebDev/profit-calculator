@@ -36,10 +36,13 @@ async function getProducts(teamId: string) {
       }) ?? emptyProductAggregate(p._id.toString(), p.name);
     return {
       id: p._id.toString(),
+      storeId: p.storeId?.toString(),
+      externalId: p.externalId,
       name: p.name,
       currency: p.currency ?? baseCurrency,
       sku: p.sku,
       defaultCogs: p.defaultCogs,
+      variantCogs: p.variantCogs ?? [],
       totalRevenue: agg.totalRevenue,
       totalCogs: agg.totalCogs,
       totalProfit: agg.totalProfit,
