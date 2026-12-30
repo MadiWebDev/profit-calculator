@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { withRateLimit } from "@/lib/rate-limit";
 import { requireAuth } from "@/lib/api-helpers";
-import { checkEntitlement } from "@/lib/entitlements";
+import { checkEntitlement, monthWindow } from "@/lib/entitlements";
 import { OrderCapTracker } from "@/lib/order-cap";
 import { connectDB } from "@/lib/db";
 import StoreModel from "@/models/Store";
@@ -107,15 +107,23 @@ export async function POST(req: Request) {
     let imported = 0;
     let skipped = 0;
     let planLimitSkipped = 0;
+    // First 10 skipped rows with plain reasons, so the seller can fix
+    // their file instead of guessing from a bare count.
+    const rowErrors: { row: number; reason: string }[] = [];
+    const skipRow = (row: number, reason: string) => {
+      skipped++;
+      if (rowErrors.length < 10) rowErrors.push({ row, reason });
+    };
     const teamOid = new mongoose.Types.ObjectId(session.teamId);
 
-    for (const row of data) {
+    for (const [rowIndex, row] of data.entries()) {
+      const rowNumber = rowIndex + 2; // header is row 1
       try {
         const externalId = String(row.order_id ?? row.id ?? row.order_number ?? "").trim();
-        if (!externalId) { skipped++; continue; }
+        if (!externalId) { skipRow(rowNumber, "missing order_id"); continue; }
 
         const orderDate = new Date(row.order_date ?? row.date ?? Date.now());
-        if (isNaN(orderDate.getTime())) { skipped++; continue; }
+        if (isNaN(orderDate.getTime())) { skipRow(rowNumber, "order_date is not a valid date"); continue; }
 
         const grossRevenue    = parseNum(row.gross_revenue ?? row.revenue ?? row.sale_price);
         const discounts       = parseNum(row.discounts ?? row.discount);
@@ -144,7 +152,7 @@ export async function POST(req: Request) {
           team: team?.currency,
           store: store.currency,
         });
-        if (!currency) { skipped++; continue; }
+        if (!currency) { skipRow(rowNumber, "no currency for this order — add a currency column"); continue; }
 
         const status = (["fulfilled","pending","refunded","cancelled"].includes(
           (row.status ?? "").trim().toLowerCase()
@@ -152,21 +160,38 @@ export async function POST(req: Request) {
           ? (row.status as string).trim().toLowerCase()
           : "fulfilled") as "fulfilled" | "pending" | "refunded" | "cancelled";
 
-        // Partial import (Wave B2): an existing row (same store +
-        // externalId) is an update and exempt; a NEW non-cancelled row
-        // must fit its orderDate month's cap (future-dated rows charge
-        // their future month — no bypass). Cancelled rows never count.
-        if (status !== "cancelled") {
-          const existing = await OrderModel.exists({
-            teamId: teamOid,
-            storeId: store._id,
-            externalId,
-          });
-          if (!existing && !tracker.tryConsume(orderDate, false)) {
+        // Partial import (Wave B2) + flip charge: a row counts against
+        // its orderDate month's cap when it is NEW and non-cancelled,
+        // when an existing CANCELLED order flips to a live status, or
+        // when a counted order moves month — mirroring the orders/[id]
+        // PATCH rule. Without the flip charge, importing unlimited
+        // cancelled rows then re-importing them fulfilled bypassed the
+        // cap entirely. Same-month updates of counted orders and
+        // cancelled rows never charge.
+        const existing = await OrderModel.findOne({
+          teamId: teamOid,
+          storeId: store._id,
+          externalId,
+        })
+          .select("status orderDate")
+          .lean();
+        const wasCounted = !!existing && existing.status !== "cancelled";
+        const willCount = status !== "cancelled";
+        const monthChanges =
+          !!existing &&
+          monthWindow(orderDate).key !==
+            monthWindow(new Date(existing.orderDate)).key;
+        if (willCount && (!wasCounted || monthChanges)) {
+          if (!tracker.tryConsume(orderDate, false)) {
             planLimitSkipped++;
-            skipped++;
+            skipRow(rowNumber, "over your plan's monthly order limit for that month");
             continue;
           }
+        }
+        // Free the old slot when a counted order is cancelled or moves
+        // month, so later rows in this same file see the true count.
+        if (wasCounted && existing && (!willCount || monthChanges)) {
+          tracker.release(new Date(existing.orderDate));
         }
 
         await OrderModel.findOneAndUpdate(
@@ -194,7 +219,7 @@ export async function POST(req: Request) {
         );
         imported++;
       } catch {
-        skipped++;
+        skipRow(rowNumber, "could not be imported — check this row's values");
       }
     }
 
@@ -215,6 +240,7 @@ export async function POST(req: Request) {
       errors: skipped,
       skipped,
       planLimitSkipped,
+      rowErrors,
       ...(planLimitSkipped > 0
         ? {
             message:

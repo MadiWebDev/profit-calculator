@@ -10,9 +10,16 @@ import { StatsSkeleton } from "@/components/ui/skeleton";
 import { TableSkeleton } from "@/components/dashboard/DashboardSkeleton";
 import { useCurrency } from "@/components/dashboard/CurrencyContext";
 import { planBulkApplyPercent } from "@/lib/product-aggregates";
+import { CogsEditor } from "../products/CogsEditor";
 
-interface Product { id: string; name: string; sku?: string; defaultCogs: number; currency?: string; totalRevenue: number; totalOrders: number; avgProfitMargin: number; avgPrice: number; avgPriceInProductCurrency?: number | null }
-interface Rule { productName: string; cogs: number; currency?: string; history?: { cogs: number; effectiveFrom: string }[] }
+interface Product { id: string; storeId?: string; externalId?: string; name: string; sku?: string; defaultCogs: number; currency?: string; totalRevenue: number; totalOrders: number; avgProfitMargin: number; avgPrice: number; avgPriceInProductCurrency?: number | null }
+interface Rule {
+  storeId: string; productId: string; variantId?: string; sku?: string;
+  productName: string; cogs: number; currency?: string;
+  supplierCost?: number; shippingToWarehouse?: number; importDuties?: number;
+  packagingCost?: number; prepCost?: number; otherLandedCost?: number;
+  history?: { cogs: number; effectiveFrom: string; note?: string }[];
+}
 
 export default function CogsHubPage() {
   const { formatMoney, baseCurrency } = useCurrency();
@@ -24,6 +31,7 @@ export default function CogsHubPage() {
   const [pct, setPct] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true); setError(null);
@@ -37,10 +45,22 @@ export default function CogsHubPage() {
   };
 
   /* eslint-disable react-hooks/set-state-in-effect -- initial load */
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    // Deep link from Overview/onboarding: ?missing=1 opens pre-filtered.
+    if (new URLSearchParams(window.location.search).get("missing") === "1") {
+      setMissingOnly(true);
+    }
+  }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  const ruleFor = (p: Product) => rules.find((r) => r.productName === p.name);
+  const ruleFor = (p: Product) =>
+    rules.find(
+      (r) =>
+        !r.variantId &&
+        String(r.storeId) === p.storeId &&
+        (r.productId === (p.externalId ?? p.id) || (!!p.sku && r.sku === p.sku))
+    );
   const rows = products.map((p) => {
     const rule = ruleFor(p);
     const cogs = rule ? rule.cogs : p.defaultCogs;
@@ -108,17 +128,26 @@ export default function CogsHubPage() {
         rows.map((r) => ({ id: r.id, name: r.name, avgPrice: r.applyAvgPrice })),
         n,
       );
-      let failed = 0;
-      for (const u of plan.updates) {
-        const res = await fetch(`/api/products/${u.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ defaultCogs: u.defaultCogs }) });
-        // A 403/404/500 does not throw — check every response, or the
-        // note below would claim success for saves that never landed.
-        if (!res.ok) failed++;
+      // One bulk request instead of a sequential PATCH per product.
+      // A 403/404/500 does not throw — check the response, or the
+      // note below would claim success for saves that never landed.
+      let failed = plan.updates.length;
+      let applied = 0;
+      if (plan.updates.length > 0) {
+        const res = await fetch("/api/products/bulk-cogs", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ updates: plan.updates }),
+        });
+        if (res.ok) {
+          const body = await res.json().catch(() => null);
+          applied = typeof body?.applied === "number" ? body.applied : 0;
+          failed = plan.updates.length - applied;
+        }
       }
-      const applied = plan.updates.length - failed;
       const parts: string[] = [];
       if (applied > 0) {
-        parts.push(`Applied ${n}% of average price as COGS to ${applied} product${applied === 1 ? "" : "s"}. Old orders keep their stored COGS — this affects new orders and future reports, not history, unless you run a retroactive recalculation.`);
+        parts.push(`Applied ${n}% of average price as COGS to ${applied} product${applied === 1 ? "" : "s"}. Existing orders for those products were updated with the new COGS.`);
       }
       if (failed > 0) {
         parts.push(`${failed} update${failed === 1 ? "" : "s"} failed — reload and check which rows changed.`);
@@ -152,7 +181,7 @@ export default function CogsHubPage() {
       <div className="flex flex-wrap items-end gap-4">
         <div>
           <h1 className="text-2xl font-bold">COGS Hub</h1>
-          <p className="text-sm text-[var(--color-muted-foreground)]">Every product and variant cost in one place. New costs apply to new orders; old orders keep their stored cost, so history never rewrites itself silently.</p>
+          <p className="text-sm text-[var(--color-muted-foreground)]">Every product and variant cost in one place. Saving a cost updates that product's existing orders and profit right away.</p>
         </div>
         <div className="flex flex-wrap items-end gap-3 ml-auto">
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={missingOnly} onChange={(e) => setMissingOnly(e.target.checked)} /> Missing COGS only ({missing})</label>
@@ -176,7 +205,7 @@ export default function CogsHubPage() {
       {rows.length > 0 && (
         <Card><CardContent className="overflow-x-auto p-0">
           <table className="w-full text-sm">
-            <thead><tr className="border-b border-[var(--color-border)] text-left"><th className="px-4 py-3 font-medium">Product</th><th className="px-4 py-3 font-medium">SKU</th><th className="px-4 py-3 font-medium">COGS</th><th className="px-4 py-3 font-medium">Avg price</th><th className="px-4 py-3 font-medium">Margin</th><th className="px-4 py-3 font-medium">Source</th><th className="px-4 py-3 font-medium">Last changed</th></tr></thead>
+            <thead><tr className="border-b border-[var(--color-border)] text-left"><th className="px-4 py-3 font-medium">Product</th><th className="px-4 py-3 font-medium">SKU</th><th className="px-4 py-3 font-medium">COGS</th><th className="px-4 py-3 font-medium">Avg price</th><th className="px-4 py-3 font-medium">Margin</th><th className="px-4 py-3 font-medium">Source</th><th className="px-4 py-3 font-medium">Last changed</th><th className="px-4 py-3 font-medium"></th></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id} className="border-b border-[var(--color-border)] last:border-0">
@@ -187,13 +216,39 @@ export default function CogsHubPage() {
                   <td className="px-4 py-2.5">{r.margin}%</td>
                   <td className="px-4 py-2.5">{r.source}</td>
                   <td className="px-4 py-2.5">{r.lastChanged ? new Date(r.lastChanged).toLocaleDateString() : "—"}</td>
+                  <td className="px-4 py-2.5">
+                    {r.storeId && r.storeId !== "000000000000000000000000" && (
+                      <Button size="sm" variant="outline" onClick={() => setEditingId(editingId === r.id ? null : r.id)}>
+                        {editingId === r.id ? "Close" : "Edit landed cost"}
+                      </Button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </CardContent></Card>
       )}
-      <p className="text-xs text-[var(--color-muted-foreground)]">How this is calculated: margin at current price = (average selling price − COGS) / average selling price. Average price is total revenue divided by total orders for that product. For per-variant editing and full change history, use the existing Products → COGS editor, which records every change in the rule history.</p>
+      {(() => {
+        const p = rows.find((r) => r.id === editingId);
+        if (!p || !p.storeId) return null;
+        const rule = ruleFor(p);
+        return (
+          <CogsEditor
+            key={p.id}
+            productId={p.externalId ?? p.id}
+            productName={p.name}
+            sku={p.sku}
+            storeId={p.storeId}
+            currentCogs={p.cogs}
+            breakdown={rule}
+            history={rule?.history}
+            currency={p.cogsCurrency}
+            onSaved={() => { void load(); }}
+          />
+        );
+      })()}
+      <p className="text-xs text-[var(--color-muted-foreground)]">How this is calculated: margin at current price = (average selling price − COGS) / average selling price. Average price is total revenue divided by total orders for that product. Use Edit landed cost on a row to break the cost into supplier, inbound shipping, duties, packaging and prep; every change is recorded in the rule history.</p>
     </div>
   );
 }
