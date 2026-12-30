@@ -42,6 +42,7 @@ import {
 } from "@/lib/paddle-init";
 import { usePaddleReady } from "@/hooks/usePaddleReady";
 import { logger } from "@/lib/logger";
+import { fallbackDisplayPrice } from "@/lib/plans";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -98,8 +99,8 @@ export function usePaddlePricing(
   const priceIds = useMemo(() => allPriceIds(tiers), [tiers]);
 
   // ── 1. Paddle.js — shared singleton (@/lib/paddle-init) ─────────────────
-  // The download + initialise starts at app level (PaddleWarmer in the
-  // root layout), so it is usually done before the user gets here. This
+  // The download + initialise is warmed on billing-intent routes by
+  // RouteScopedScripts; this effect also starts it if that has not run. This
   // effect only attaches the Retain customer id and registers the
   // post-checkout callback; checkout.completed sync is done once by the
   // singleton before this listener runs.
@@ -258,7 +259,8 @@ export function usePaddlePricing(
   /** Paddle-formatted per-month price string for the selected interval. */
   function getDisplayPrice(tierId: string, interval: PricingInterval): string {
     const entry = prices[`${tierId}_${interval}`];
-    if (!entry) return "—";
+    // Real USD price immediately; localised Paddle price replaces it.
+    if (!entry) return fallbackDisplayPrice(tierId as "starter" | "growth" | "pro", interval);
     return interval === "month" ? entry.total : entry.perMonth;
   }
 

@@ -53,7 +53,8 @@ describe("service worker clones responses synchronously", () => {
 
 describe("service worker cache version", () => {
   it("uses a new cache name so old caches are purged on activation", () => {
-    expect(src).toContain('CACHE_NAME = "getprofitcalc-v3"');
+    expect(src).toContain('CACHE_NAME = "getprofitcalc-v4"');
+    expect(src).not.toContain('CACHE_NAME = "getprofitcalc-v3"');
     expect(src).not.toContain('CACHE_NAME = "getprofitcalc-v1"');
     expect(src).not.toContain('CACHE_NAME = "getprofitcalc-v2"');
   });
@@ -61,5 +62,14 @@ describe("service worker cache version", () => {
   it("never precaches or caches private/auth pages (session-dependent HTML)", () => {
     expect(src).not.toContain('"/dashboard",');
     expect(src).toContain("isPrivate");
+  });
+
+  it("never serves cached homepage HTML under another route (sample-metrics flash)", () => {
+    // 2026-12-30: dashboard first paint flashed homepage figures before
+    // the real empty state. The navigation fallback must be same-URL
+    // cache only, and "/" must not be precached for substitution.
+    expect(src).not.toContain('cached || caches.match("/")');
+    expect(src).not.toMatch(/STATIC_ASSETS = \[[^\]]*"\/"/);
+    expect(src).toContain("You are offline");
   });
 });

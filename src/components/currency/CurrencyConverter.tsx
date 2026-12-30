@@ -48,8 +48,13 @@ export function CurrencyConverter({
 
   const parsed = Number(amount);
   const hasAmount = amount.trim() !== "" && Number.isFinite(parsed) && parsed >= 0;
-  const converted =
-    hasAmount && ratesAvailable ? convertTo(parsed, from, to) : null;
+  const converted = !hasAmount
+    ? null
+    : from === to
+      ? parsed // identity needs no rates — never "Loading rates…" for USD→USD
+      : ratesAvailable
+        ? convertTo(parsed, from, to)
+        : null;
 
   const form = (
     <div className="space-y-3">
@@ -146,11 +151,11 @@ export function CurrencyConverter({
       >
         {!hasAmount
           ? "Enter an amount to convert"
-          : ratesLoading && !ratesAvailable
+          : converted === null && ratesLoading
             ? "Loading rates…"
-            : !ratesAvailable
+            : converted === null
               ? "Rates unavailable — try again shortly"
-              : `${formatCurrency(parsed, from)} = ${formatCurrency(converted as number, to)}`}
+              : `${formatCurrency(parsed, from)} = ${formatCurrency(converted, to)}`}
       </p>
 
       <p className="text-xs text-[var(--color-muted-foreground)]">

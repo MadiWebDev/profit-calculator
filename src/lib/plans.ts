@@ -10,7 +10,10 @@ export const PLAN_ORDER: PlanId[] = ["free", "starter", "growth", "pro"];
  * New accounts get TRIAL_DAYS days at TRIAL_PLAN limits with no card
  * taken at signup (register flow collects no payment details; the
  * trial is granted by setting team.trialEndsAt). When the trial ends
- * without a subscription the account falls back to Free limits.
+ * without a subscription the account is ARCHIVED: dashboard read-only
+ * behind the pricing wall, Settings/billing and data export still
+ * reachable (src/lib/trial.ts, ArchivedWall). It does NOT simply fall
+ * back to Free limits — copy must never promise that.
  */
 export const TRIAL_DAYS = 7;
 export const TRIAL_PLAN: PlanId = "growth";
@@ -193,6 +196,22 @@ export const PLAN_DISPLAY = {
   growth:  { name: "Growth",  monthlyPrice: 18.00 },
   pro:     { name: "Pro",     monthlyPrice: 29.00 },
 } as const;
+
+/**
+ * USD fallback display price (per month) shown immediately, before any
+ * Paddle preview / FX rate arrives — never a "—/mo" placeholder. The
+ * localised Paddle price replaces it when it loads.
+ */
+export function fallbackDisplayPrice(
+  plan: Exclude<PlanId, "free">,
+  interval: "month" | "quarter" | "semiannual" | "year",
+): string {
+  const billing: BillingInterval =
+    interval === "month" ? "monthly"
+    : interval === "quarter" ? "quarterly"
+    : interval === "semiannual" ? "semiannual" : "annual";
+  return `$${(getEffectiveMonthlyPrice(plan, billing) / 100).toFixed(2)}`;
+}
 
 export function getPlanLimits(plan: PlanId): PlanLimits {
   return PLAN_LIMITS[plan] ?? PLAN_LIMITS.free;

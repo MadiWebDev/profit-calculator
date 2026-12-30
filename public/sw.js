@@ -8,13 +8,16 @@
 // failed with "Checkout couldn't load". The worker now only ever touches
 // same-origin requests. Third-party scripts (Paddle, analytics, ads)
 // are fetched by the browser directly, exactly as if no worker existed.
-const CACHE_NAME = "getprofitcalc-v3";
+const CACHE_NAME = "getprofitcalc-v4";
 // Never precache /dashboard: it is a private, session-dependent page.
 // Precaching it stored the signed-out redirect/login HTML under the
 // /dashboard key, which the offline fallback could then serve after
 // sign-in — one more way a successful sign-in looked like it bounced.
+// Never precache "/" either: the homepage carries calculator defaults
+// and marketing figures. Serving that cached HTML as the fallback for a
+// /dashboard navigation flashed sample-looking metrics (revenue + PDF
+// button) before the real empty state — a trust bug, 2026-12-30.
 const STATIC_ASSETS = [
-  "/",
   "/manifest.json",
 ];
 
@@ -81,8 +84,16 @@ self.addEventListener("fetch", (event) => {
           return res;
         })
         .catch(() =>
+          // Offline fallback is the SAME url from cache only. Never
+          // substitute the homepage for another route: under a
+          // /dashboard URL its figures read as the seller's own data.
           caches.match(event.request).then(
-            (cached) => cached || caches.match("/")
+            (cached) =>
+              cached ||
+              new Response(
+                "<!doctype html><title>Offline</title><p>You are offline. Reconnect and reload — your data has not changed.</p>",
+                { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } }
+              )
           )
         )
     );

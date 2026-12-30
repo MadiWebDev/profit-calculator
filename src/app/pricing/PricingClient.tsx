@@ -64,7 +64,7 @@ import {
   planSummarySentence,
   trialSentence,
 } from "@/lib/plan-copy";
-import { INTERVAL_META } from "@/lib/plans";
+import { INTERVAL_META, fallbackDisplayPrice } from "@/lib/plans";
 import type { BillingInterval } from "@/lib/billing";
 import { STORE_PLATFORM_IDS } from "@/lib/store-platforms";
 
@@ -198,8 +198,8 @@ export function PricingClient({ tiers, countryCode, userEmail, teamId, paddleCus
   const priceIds = useMemo(() => allPriceIds(tiers), [tiers]);
 
   // ── Paddle.js — shared singleton (@/lib/paddle-init) ────────────────────
-  // The download + initialise starts at app level (PaddleWarmer in the
-  // root layout), so it is usually done before the user gets here. This
+  // The download + initialise is warmed on billing-intent routes by
+  // RouteScopedScripts; this effect also starts it if that has not run. This
   // effect only attaches the Retain customer id and registers the
   // post-checkout redirect; checkout.completed sync is done once by the
   // singleton before this listener runs.
@@ -375,7 +375,7 @@ export function PricingClient({ tiers, countryCode, userEmail, teamId, paddleCus
   function getDisplayPrice(tier: SerializedTier): string {
     const key   = `${tier.id}_${interval}`;
     const entry = prices[key];
-    if (!entry) return "—"; // loading skeleton
+    if (!entry) return fallbackDisplayPrice(tier.id, interval); // USD now, localised when Paddle lands
     // For monthly: show the total (same as per-month).
     // For yearly: show the per-month equivalent so users compare apples-to-apples.
     return interval === "month" ? entry.total : entry.perMonth;
