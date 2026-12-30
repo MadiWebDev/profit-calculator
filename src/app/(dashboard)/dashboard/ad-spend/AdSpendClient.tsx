@@ -2,10 +2,18 @@
 
 import { useState, useMemo, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid,
-  Tooltip, ResponsiveContainer, BarChart, Bar, Legend, Cell,
-} from "recharts";
+import dynamic from "next/dynamic";
+import { ChartSkeleton } from "@/components/ChartSkeleton";
+
+// recharts loads after the summary paints, not in first-load JS.
+const DailyChart = dynamic(
+  () => import("./AdSpendCharts").then((m) => m.DailyChart),
+  { ssr: false, loading: () => <ChartSkeleton height={240} /> },
+);
+const RoasChart = dynamic(
+  () => import("./AdSpendCharts").then((m) => m.RoasChart),
+  { ssr: false, loading: () => <ChartSkeleton height={200} /> },
+);
 import { Megaphone, HelpCircle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -208,33 +216,7 @@ export function AdSpendClient({ data, days }: { data: AdData; days: AdSpendDays 
               <CardTitle className="text-base">Daily Spend vs Attributed Revenue</CardTitle>
             </CardHeader>
             <CardContent>
-              <ResponsiveContainer width="100%" height={240}>
-                <AreaChart data={byDay} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.15} />
-                      <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="spendGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#ef4444" stopOpacity={0.15} />
-                      <stop offset="95%" stopColor="#ef4444" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-                  <XAxis dataKey="_id" tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
-                    tickFormatter={(d) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-                    interval="preserveStartEnd" />
-                  <YAxis tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
-                    tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} />
-                  <Tooltip
-                    formatter={(value, name) => [formatMoney(typeof value === "number" ? value : 0, baseCurrency), name === "revenue" ? "Revenue" : "Spend"]}
-                    contentStyle={{ background: "var(--color-card)", border: "1px solid var(--color-border)", borderRadius: 8, fontSize: 12 }}
-                  />
-                  <Legend formatter={(v) => <span style={{ fontSize: 11, color: "var(--color-muted-foreground)" }}>{v}</span>} />
-                  <Area type="monotone" dataKey="revenue" name="revenue" stroke="#3b82f6" strokeWidth={2} fill="url(#revGrad)" dot={false} />
-                  <Area type="monotone" dataKey="spend"   name="spend"   stroke="#ef4444" strokeWidth={2} fill="url(#spendGrad)" dot={false} />
-                </AreaChart>
-              </ResponsiveContainer>
+              <DailyChart byDay={byDay} />
             </CardContent>
           </Card>
 
@@ -286,23 +268,11 @@ export function AdSpendClient({ data, days }: { data: AdData; days: AdSpendDays 
                 <CardTitle className="text-sm">ROAS by Platform</CardTitle>
               </CardHeader>
               <CardContent>
-                <ResponsiveContainer width="100%" height={200}>
-                  <BarChart data={adjustedPlatforms.map((p) => ({
+                <RoasChart platforms={adjustedPlatforms.map((p) => ({
                     name: p._id,
                     roas: p.spend > 0 ? parseFloat((p.revenue / p.spend).toFixed(2)) : 0,
-                  }))} margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }} />
-                    <YAxis tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }} />
-                    <Tooltip formatter={(value) => [`${typeof value === "number" ? value : 0}x`, "ROAS"]}
-                      contentStyle={{ background: "var(--color-card)", border: "1px solid var(--color-border)", borderRadius: 8, fontSize: 12 }} />
-                    <Bar dataKey="roas" radius={[4, 4, 0, 0]}>
-                      {adjustedPlatforms.map((p) => (
-                        <Cell key={p._id} fill={PLATFORM_COLORS[p._id] ?? "#6b7280"} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
+                    color: PLATFORM_COLORS[p._id] ?? "#6b7280",
+                  }))} />
               </CardContent>
             </Card>
           </div>

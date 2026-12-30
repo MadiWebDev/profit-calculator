@@ -7,12 +7,22 @@ import {
   Package, Truck, CreditCard, Megaphone, ShoppingCart,
   BarChart3, Target, AlertTriangle, CheckCircle2,
 } from "lucide-react";
-import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, Cell, AreaChart, Area, ReferenceLine,
-  PieChart, Pie,
-} from "recharts";
-import type { TooltipContentProps } from "recharts";
+import dynamic from "next/dynamic";
+import { ChartSkeleton } from "@/components/ChartSkeleton";
+
+// recharts loads after the controls paint, not in first-load JS.
+const CostPie = dynamic(
+  () => import("./SimulatorCharts").then((m) => m.CostPie),
+  { ssr: false, loading: () => <ChartSkeleton height={160} /> },
+);
+const ScaleChart = dynamic(
+  () => import("./SimulatorCharts").then((m) => m.ScaleChart),
+  { ssr: false, loading: () => <ChartSkeleton height={180} /> },
+);
+const SensitivityChart = dynamic(
+  () => import("./SimulatorCharts").then((m) => m.SensitivityChart),
+  { ssr: false, loading: () => <ChartSkeleton height={180} /> },
+);
 import { calcSimulator } from "@/lib/profit-engine";
 import { StatCard } from "@/components/dashboard/StatCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -88,40 +98,6 @@ function healthLabel(margin: number): { label: string; variant: "success" | "war
   if (margin >= 30) return { label: "Healthy",  variant: "success" };
   if (margin >= 15) return { label: "Marginal", variant: "warning" };
   return { label: "Unprofitable", variant: "destructive" };
-}
-
-// ─── Custom Tooltip ───────────────────────────────────────────────────────────
-
-// Partial: recharts injects active/payload/label at render time when the
-// tooltip is passed as an element (<Tooltip content={<ChartTip .../>} />).
-interface ChartTipProps extends Partial<TooltipContentProps> {
-  currency: string;
-}
-
-function ChartTip({ active, payload, label, currency }: ChartTipProps) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] shadow-xl p-3 text-xs min-w-[150px] space-y-1">
-      {label !== undefined && (
-        <p className="font-semibold text-[var(--color-foreground)] border-b border-[var(--color-border)] pb-1 mb-1">{label}</p>
-      )}
-      {payload.map((p) => {
-        const v = p.value;
-        const valueText = typeof v === "number" ? formatCurrency(v, currency) : String(v ?? "");
-        return (
-          <div key={p.name} className="flex items-center justify-between gap-4">
-            <span className="flex items-center gap-1.5 text-[var(--color-muted-foreground)]">
-              <span className="h-2 w-2 rounded-full" style={{ background: p.color }} />
-              {p.name}
-            </span>
-            <span className="font-semibold tabular-nums text-[var(--color-foreground)]">
-              {valueText}
-            </span>
-          </div>
-        );
-      })}
-    </div>
-  );
 }
 
 // ─── Slider Row ───────────────────────────────────────────────────────────────
@@ -460,18 +436,7 @@ export default function SimulatorPage() {
             </CardHeader>
             <CardContent className="pt-0">
               <div className="flex items-center gap-4">
-                <ResponsiveContainer width={160} height={160}>
-                  <PieChart>
-                    <Pie data={costSlices} cx="50%" cy="50%" innerRadius={44} outerRadius={68}
-                      dataKey="value" paddingAngle={2} strokeWidth={0}>
-                      {costSlices.map((s, i) => <Cell key={i} fill={s.color} />)}
-                    </Pie>
-                    <Tooltip
-                      formatter={(v: unknown) => [formatCurrency(v as number, currency), ""]}
-                      contentStyle={{ background: "var(--color-card)", border: "1px solid var(--color-border)", borderRadius: 8, fontSize: 11 }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
+                <CostPie costSlices={costSlices} currency={currency} />
                 <div className="flex-1 space-y-1.5">
                   {costSlices.map((s) => (
                     <div key={s.name} className="flex items-center justify-between text-xs">
@@ -498,30 +463,7 @@ export default function SimulatorPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-0">
-              <ResponsiveContainer width="100%" height={180}>
-                <AreaChart data={scaleData} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="gSimRev"  x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%"   stopColor="#3b82f6" stopOpacity={0.15} />
-                      <stop offset="100%" stopColor="#3b82f6" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="gSimProf" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%"   stopColor="#22c55e" stopOpacity={0.2} />
-                      <stop offset="100%" stopColor="#22c55e" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
-                  <XAxis dataKey="qty" tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
-                    tickLine={false} axisLine={false}
-                    tickFormatter={(v) => v >= 1000 ? `${(v/1000).toFixed(0)}k` : v} />
-                  <YAxis tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }} tickLine={false} axisLine={false}
-                    tickFormatter={(v) => v >= 1000 ? `${(v/1000).toFixed(0)}k` : v} width={40} />
-                  <Tooltip content={<ChartTip currency={currency} />} />
-                  <ReferenceLine y={0} stroke="var(--color-border)" strokeDasharray="4 2" />
-                  <Area type="monotone" name="Revenue" dataKey="revenue" stroke="#3b82f6" strokeWidth={1.5} fill="url(#gSimRev)"  dot={false} />
-                  <Area type="monotone" name="Profit"  dataKey="profit"  stroke="#22c55e" strokeWidth={2}   fill="url(#gSimProf)" dot={false} />
-                </AreaChart>
-              </ResponsiveContainer>
+              <ScaleChart scaleData={scaleData} currency={currency} />
             </CardContent>
           </Card>
 
@@ -534,28 +476,7 @@ export default function SimulatorPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-0">
-              <ResponsiveContainer width="100%" height={180}>
-                <BarChart data={sensitivityData} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
-                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }} tickLine={false} axisLine={false} />
-                  <YAxis tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }} tickLine={false} axisLine={false}
-                    tickFormatter={(v) => formatCurrency(v, currency)} width={52} />
-                  <ReferenceLine y={0} stroke="var(--color-border)" />
-                  <Tooltip
-                    formatter={(v: unknown, n: unknown) => [formatCurrency(v as number, currency), n as string]}
-                    contentStyle={{ background: "var(--color-card)", border: "1px solid var(--color-border)", borderRadius: 8, fontSize: 11 }}
-                  />
-                  <Bar dataKey="profit" name="Profit / Unit" radius={[3, 3, 0, 0]} maxBarSize={24}>
-                    {sensitivityData.map((d, i) => (
-                      <Cell
-                        key={i}
-                        fill={d.label === "Base" ? "#3b82f6" : d.profit >= 0 ? "#22c55e" : "#ef4444"}
-                        fillOpacity={d.label === "Base" ? 1 : 0.75}
-                      />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
+              <SensitivityChart sensitivityData={sensitivityData} currency={currency} />
               <p className="text-[10px] text-[var(--color-muted-foreground)] mt-2 text-center">
                 Profit / unit at each price point, holding all other variables constant.
               </p>

@@ -29,7 +29,18 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
-import RichTextEditor from "@/components/ui/RichTextEditor";
+import dynamic from "next/dynamic";
+
+// TipTap editor (~the whole admin bundle weight) loads on demand.
+const RichTextEditor = dynamic(
+  () => import("@/components/ui/RichTextEditor"),
+  {
+    ssr: false,
+    loading: () => (
+      <div aria-hidden="true" className="h-64 rounded-lg border border-[var(--color-border)] animate-pulse" />
+    ),
+  },
+);
 import { logger } from "@/lib/logger";
 import { FormSkeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
