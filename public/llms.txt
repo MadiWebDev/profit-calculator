@@ -54,6 +54,16 @@
 - [Profit margin calculator](https://getprofitcalc.com/calculators/profit-margin): margin and markup from cost and price.
 - [Amazon FBA profit calculator](https://getprofitcalc.com/calculators/amazon-fba-profit): FBA fees, referral fees and net profit.
 - [Shopify profit tracker](https://getprofitcalc.com/shopify-profit-calculator): tracking Shopify profit automatically.
+- [WooCommerce profit tracker](https://getprofitcalc.com/woocommerce-profit-tracker): live WooCommerce connection via per-store API keys, webhooks, 365-day backfill.
+- [Etsy fee calculator](https://getprofitcalc.com/calculators/etsy-fee-calculator): listing, transaction, payment and optional Offsite Ads fees. Etsy store sync is Upcoming; calculator is free now.
+- [eBay fee calculator](https://getprofitcalc.com/calculators/ebay-fee-calculator): final value and per-order fees. eBay store sync is Upcoming.
+- [TikTok Shop fee calculator](https://getprofitcalc.com/calculators/tiktok-shop-fee-calculator): referral and affiliate fees. TikTok Shop sync is Upcoming.
+- [Walmart referral fee calculator](https://getprofitcalc.com/calculators/walmart-referral-fee-calculator): category referral fees. Walmart sync is Upcoming.
+- [Daraz commission calculator](https://getprofitcalc.com/calculators/daraz-commission-calculator): commission and payment fees. Daraz sync is Upcoming.
+- [COD profit calculator Pakistan](https://getprofitcalc.com/calculators/cod-profit-calculator-pakistan): PKR profit after courier, COD fee and RTO returns.
+- [Break-even ROAS calculator](https://getprofitcalc.com/calculators/break-even-roas-calculator): minimum ad ROAS from margin.
+- [Margin vs markup calculator](https://getprofitcalc.com/calculators/margin-vs-markup-calculator): margin and markup conversion guide.
+- [Print-on-demand pricing calculator](https://getprofitcalc.com/calculators/print-on-demand-pricing-calculator): POD unit profit and target-margin price.
 - [Blog](https://getprofitcalc.com/blog): ecommerce profit guides.
 - [Help and FAQ](https://getprofitcalc.com/help/faq): pricing, connections and how net profit is calculated.
 - [About](https://getprofitcalc.com/about): what GetProfitCalc is.

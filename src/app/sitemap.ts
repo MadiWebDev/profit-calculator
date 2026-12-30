@@ -72,9 +72,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${BASE_URL}/dpa`,                           lastModified: LASTMOD.dpa,        changeFrequency: "yearly",  priority: 0.2 },
   ];
 
+  // SEO Phase 2 Batch A pages launched 2026-12-30 — accurate lastmod
+  // for those URLs only; older calculators keep their real date.
+  const BATCH_A_SLUGS = new Set([
+    "etsy-fee-calculator", "ebay-fee-calculator",
+    "tiktok-shop-fee-calculator", "walmart-referral-fee-calculator",
+    "daraz-commission-calculator", "cod-profit-calculator-pakistan",
+    "print-on-demand-pricing-calculator", "break-even-roas-calculator",
+    "margin-vs-markup-calculator",
+  ]);
   const calculatorPages: MetadataRoute.Sitemap = calculators.map((c) => ({
     url: `${BASE_URL}/calculators/${c.slug}`,
-    lastModified: LASTMOD.calculator,
+    lastModified: BATCH_A_SLUGS.has(c.slug) ? new Date("2026-12-30") : LASTMOD.calculator,
     changeFrequency: "monthly",
     priority: 0.85,
   }));
@@ -115,7 +124,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // the hreflang cluster; the other 16 have no translations.
   const seoPages: MetadataRoute.Sitemap = Object.keys(SEO_PAGES).map((slug) => ({
     url: `${BASE_URL}/${slug}`,
-    lastModified: LASTMOD.seo,
+    lastModified: slug === "woocommerce-profit-tracker" ? new Date("2026-12-30") : LASTMOD.seo,
     changeFrequency: "monthly",
     priority: 0.85,
     ...(coreLanguages[slug] ? { alternates: { languages: coreLanguages[slug] } } : {}),

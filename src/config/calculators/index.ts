@@ -31,11 +31,29 @@ import saasPricingMargin from "./saas-pricing-margin";
 // import stockProfit from "./stock-profit";
 import subscriptionBoxProfit from "./subscription-box-profit";
 import taxOnSale from "./tax-on-sale";
+import etsyFee from "./etsy-fee";
+import ebayFee from "./ebay-fee";
+import tiktokShopFee from "./tiktok-shop-fee";
+import walmartReferralFee from "./walmart-referral-fee";
+import breakEvenRoas from "./break-even-roas";
+import codProfitPakistan from "./cod-profit-pakistan";
+import darazCommission from "./daraz-commission";
+import printOnDemandPricing from "./print-on-demand-pricing";
+import marginVsMarkup from "./margin-vs-markup";
 // import valuationMultiple from "./valuation-multiple";
 
 
 export const calculators: CalculatorConfig[] = [
   shopifyProfit,
+  etsyFee,
+  ebayFee,
+  tiktokShopFee,
+  walmartReferralFee,
+  darazCommission,
+  codProfitPakistan,
+  printOnDemandPricing,
+  breakEvenRoas,
+  marginVsMarkup,
   metaAdsRoas,
   googleAdsRoi,
   dropshippingProfit,

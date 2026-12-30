@@ -90,6 +90,22 @@ Walmart referral fee calculator · POD pricing calculator · margin vs
 markup guide. Fee calculators carry honest "tracker Upcoming, CSV today"
 notes until that platform's keys are deployed.
 
+Batch A status (2026-12-30): built — WooCommerce profit tracker landing
+(live platform), Etsy/eBay/TikTok Shop/Walmart/Daraz fee calculators,
+COD profit calculator Pakistan, break-even ROAS, print-on-demand pricing,
+margin vs markup guide+calculator. Fee defaults editable + verify-current
+notes; Upcoming sync status stated on each marketplace page. Owner
+indexing requests after deploy (~10/day): /woocommerce-profit-tracker,
+/calculators/etsy-fee-calculator, /calculators/ebay-fee-calculator,
+/calculators/tiktok-shop-fee-calculator,
+/calculators/walmart-referral-fee-calculator,
+/calculators/daraz-commission-calculator,
+/calculators/cod-profit-calculator-pakistan,
+/calculators/break-even-roas-calculator,
+/calculators/print-on-demand-pricing-calculator,
+/calculators/margin-vs-markup-calculator. Gate for Batch B: Batch A
+deployed and ≥50% indexed.
+
 Batch B: Mercado Libre fee calculator, Amazon referral-fee table,
 GST/VAT guides (UK/IN/AU/EU-OSS as unique pages), CAC payback,
 currency-conversion-fee calculator, qualitative alternatives pages,

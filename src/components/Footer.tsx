@@ -24,6 +24,7 @@ const productLinks = [
   { href: "/best-shopify-profit-tracker", label: "Best Shopify Profit Tracker" },
   { href: "/dropshipping-profit-tracker", label: "Dropshipping Profit Tracker" },
   { href: "/cod-profit-tracking-shopify", label: "COD Profit Tracking" },
+  { href: "/woocommerce-profit-tracker", label: "WooCommerce Profit Tracker" },
   { href: "/multi-store-profit-tracking", label: "Multi-Store Tracking" },
   // SEO Phase 1: /dashboard and /onboarding are private app pages
   // (302 to /auth/login for logged-out visitors, including Googlebot).
@@ -41,12 +42,21 @@ const ecommerceCalcs = [
   { href: "/calculators/subscription-box-profit", label: "Subscription Box" },
   { href: "/calculators/break-even-point",      label: "Break-Even Point" },
   { href: "/calculators/tax-on-sale",           label: "Tax on Sale" },
+  { href: "/calculators/etsy-fee-calculator",   label: "Etsy Fee Calculator" },
+  { href: "/calculators/ebay-fee-calculator",   label: "eBay Fee Calculator" },
+  { href: "/calculators/tiktok-shop-fee-calculator", label: "TikTok Shop Fees" },
+  { href: "/calculators/walmart-referral-fee-calculator", label: "Walmart Referral Fees" },
+  { href: "/calculators/daraz-commission-calculator", label: "Daraz Commission" },
+  { href: "/calculators/cod-profit-calculator-pakistan", label: "COD Profit (Pakistan)" },
+  { href: "/calculators/print-on-demand-pricing-calculator", label: "Print-on-Demand Pricing" },
+  { href: "/calculators/margin-vs-markup-calculator", label: "Margin vs Markup" },
 ];
 
 const adsCalcs = [
   { href: "/calculators/meta-ads-roas",   label: "Meta Ads ROAS" },
   { href: "/calculators/google-ads-roi",  label: "Google Ads ROI" },
   { href: "/calculators/ltv-cac",         label: "LTV / CAC" },
+  { href: "/calculators/break-even-roas-calculator", label: "Break-Even ROAS" },
 ];
 
 const businessCalcs = [
