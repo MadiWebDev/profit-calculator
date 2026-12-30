@@ -61,7 +61,7 @@ export const HELP_FAQS: HelpFaq[] = [
     category: "Getting started",
     question: "How do I connect my Shopify store?",
     answer:
-      "After you sign up, onboarding asks for your store domain. Enter it as your-store.myshopify.com, then approve the connection on Shopify's OAuth page. Once approved you are sent back to the dashboard and your orders start syncing. You can add another store later from Dashboard → Stores, within your plan's connected-store limit. Selling elsewhere? The same onboarding screen also lists Amazon, Etsy, eBay, WooCommerce, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce, and offers a CSV import if you want historical data first. A platform that is not configured yet shows an Upcoming badge and cannot be connected until its keys are deployed.",
+      "After you sign up, onboarding asks for your store domain. Enter it as your-store.myshopify.com, then approve the connection on Shopify's OAuth page. Once approved you are sent back to the dashboard and your orders start syncing. You can add another store later from Dashboard → Stores, within your plan's connected-store limit. Selling elsewhere? WooCommerce also connects today, and CSV import covers historical data from anywhere. Amazon, Etsy, eBay, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce are listed as Upcoming on the same screen and cannot be connected until their keys are deployed.",
   },
   {
     id: "import-historical-orders",
@@ -124,7 +124,7 @@ export const HELP_FAQS: HelpFaq[] = [
     category: "Connecting stores & ads",
     question: "Which platforms does the profit tracker support?",
     answer:
-      "Shopify, Amazon, Etsy, eBay, WooCommerce, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce — connect from onboarding and orders (plus marketplace fees where the platform reports them) sync automatically. CSV import is available for historical orders on every plan. A platform whose connection keys are not deployed yet shows an Upcoming badge and cannot be clicked until they are; the connect screen says so honestly instead of failing mid-connect.",
+      "Shopify and WooCommerce connect today, and CSV import covers historical orders and any other platform. Amazon, Etsy, eBay, Walmart Marketplace, TikTok Shop, AliExpress, Daraz / Lazada, Mercado Libre and BigCommerce are Upcoming: they show an Upcoming badge on the connect screen and cannot be connected until their connection keys are deployed. CSV import is available on every plan.",
   },
   {
     id: "connect-meta",

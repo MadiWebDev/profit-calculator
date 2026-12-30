@@ -22,15 +22,15 @@ interface CompRow {
 
 const ROWS: CompRow[] = [
   // Pricing
-  { category: "Pricing", feature: "Starting price",                   us: "$3/month",         them: "$35–$49/month" },
-  { category: "Pricing", feature: "Free trial (no credit card)",       us: true,               them: false,             note: "Most require Shopify billing approval" },
-  { category: "Pricing", feature: "Unlimited-order plan price",        us: "$29/month",        them: "$249/month",       note: "BeProfit Plus; TrueProfit's top plan is $200/mo for 3,500 orders, not unlimited" },
+  { category: "Pricing", feature: "Starting price",                   us: "$3/month",         them: "Varies by tool" },
+  { category: "Pricing", feature: "Free trial (no credit card)",       us: true,               them: "Varies" },
+  { category: "Pricing", feature: "Unlimited-order plan price",        us: "$29/month (Pro)",  them: "Varies by tool" },
   { category: "Pricing", feature: "Annual discount",                   us: discountLabel("annual"), them: "Varies" },
 
   // Integrations
   { category: "Integrations", feature: "Shopify",                     us: true,               them: true },
-  { category: "Integrations", feature: "Shopify webhooks",                        us: true,               them: false },
-  { category: "Integrations", feature: "CSV import (any platform)",   us: true,               them: false },
+  { category: "Integrations", feature: "Shopify webhooks",                        us: true,               them: "Varies" },
+  { category: "Integrations", feature: "CSV import (any platform)",   us: true,               them: "Varies" },
   { category: "Integrations", feature: "Meta Ads",                    us: true,               them: true },
   { category: "Integrations", feature: "Google Ads",                  us: true,               them: true },
   { category: "Integrations", feature: "TikTok Ads",                  us: true,               them: "Some plans" },
@@ -38,18 +38,18 @@ const ROWS: CompRow[] = [
   // Features
   { category: "Features", feature: "Order-level true net profit",      us: true,               them: true },
   { category: "Features", feature: "Product/SKU-level margins",        us: true,               them: true },
-  { category: "Features", feature: "Ad creative–level profit",         us: true,               them: "Campaign only" },
-  { category: "Features", feature: "AI profit insights",               us: "Growth + Pro",     them: false },
-  { category: "Features", feature: "What-if pricing simulator",        us: true,               them: false },
-  { category: "Features", feature: "Profit goal + email alerts",       us: true,               them: false },
-  { category: "Features", feature: "Tax set-aside estimator",          us: true,               them: false },
+  { category: "Features", feature: "Ad creative–level profit",         us: true,               them: "Varies" },
+  { category: "Features", feature: "AI profit insights",               us: "Growth + Pro",     them: "Varies" },
+  { category: "Features", feature: "What-if pricing simulator",        us: true,               them: "Varies" },
+  { category: "Features", feature: "Profit goal + email alerts",       us: true,               them: "Varies" },
+  { category: "Features", feature: "Tax set-aside estimator",          us: true,               them: "Varies" },
   { category: "Features", feature: "CSV / PDF reports",                us: "CSV all plans; PDF Growth + Pro", them: "Some plans" },
-  { category: "Features", feature: "Free calculators hub",             us: true,               them: false },
+  { category: "Features", feature: "Free calculators hub",             us: true,               them: "Varies" },
 
   // Team & Access
   { category: "Team & Access", feature: "Team roles & permissions",    us: true,               them: "Higher plans" },
-  { category: "Team & Access", feature: "Audit log",                   us: true,               them: false },
-  { category: "Team & Access", feature: "Public API",                  us: "Pro plan",         them: false },
+  { category: "Team & Access", feature: "Audit log",                   us: true,               them: "Varies" },
+  { category: "Team & Access", feature: "Public API",                  us: "Pro plan",         them: "Varies" },
 ];
 
 const categories = [...new Set(ROWS.map((r) => r.category))];
@@ -82,7 +82,7 @@ export default function ComparePage() {
       {/* Hero */}
       <section className="py-16 sm:py-20 text-center bg-gradient-to-b from-[var(--color-accent)] to-[var(--color-background)]">
         <div className="mx-auto max-w-3xl px-4 sm:px-6">
-          <Badge variant="outline" className="mb-4 text-xs">Honest comparison · Updated November 2026</Badge>
+          <Badge variant="outline" className="mb-4 text-xs">Honest comparison</Badge>
           <h1 className="text-4xl sm:text-5xl font-extrabold text-[var(--color-foreground)] mb-4">
             GetProfitCalc vs. Other Profit Trackers
           </h1>
@@ -91,7 +91,7 @@ export default function ComparePage() {
             No hype — just the numbers.
           </p>
           <p className="text-sm text-[var(--color-muted-foreground)] bg-[var(--color-muted)] inline-block px-4 py-2 rounded-full">
-            &ldquo;Others&rdquo; represents typical pricing/features of leading profit trackers including TrueProfit, BeProfit, and similar tools.
+            Other tools vary by plan and change over time — verify current pricing and features on each vendor&apos;s site.
           </p>
         </div>
       </section>

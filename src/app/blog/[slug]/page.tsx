@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { buildMetadata } from "@/lib/seo";
+import { BASE_URL, buildBreadcrumbJsonLd, buildMetadata } from "@/lib/seo";
+import { JsonLd } from "@/components/seo/JsonLd";
 import { getPublishedBlogForSeo, trimMetaDescription } from "@/lib/blog-seo";
 import BlogPostPageClient from "./BlogPostPageClient";
 
@@ -40,5 +41,30 @@ export default async function BlogPostPage({
   const { slug } = await params;
   const blog = await getPublishedBlogForSeo(slug);
   if (!blog) notFound();
-  return <BlogPostPageClient slug={slug} />;
+  // Server-rendered structured data (was client-injected via useEffect,
+  // invisible to non-JS crawlers, with a nonexistent /logo.png).
+  const jsonLd = [
+    {
+      "@context": "https://schema.org",
+      "@type": "BlogPosting",
+      headline: blog.title,
+      description: trimMetaDescription(blog.excerpt),
+      url: `${BASE_URL}/blog/${slug}`,
+      ...(blog.featuredImage ? { image: blog.featuredImage } : {}),
+      ...(blog.publishedAt ? { datePublished: blog.publishedAt } : {}),
+      publisher: { "@id": `${BASE_URL}/#organization` },
+      isPartOf: { "@id": `${BASE_URL}/#website` },
+    },
+    buildBreadcrumbJsonLd([
+      { name: "Home", path: "" },
+      { name: "Blog", path: "/blog" },
+      { name: blog.title, path: `/blog/${slug}` },
+    ]),
+  ];
+  return (
+    <>
+      <JsonLd data={jsonLd} />
+      <BlogPostPageClient slug={slug} />
+    </>
+  );
 }

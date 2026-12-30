@@ -51,44 +51,48 @@ export interface BlogPost {
   }>;
 }
 
+// Guide intent -> tool/feature intent: each post links its matching free
+// calculator and the relevant product page instead of only other posts.
+const POST_LINKS: Record<string, { href: string; label: string }[]> = {
+  "shopify-profit-margin-guide": [
+    { href: "/calculators/shopify-profit", label: "Free Shopify profit calculator" },
+    { href: "/shopify-net-profit-tracker", label: "Shopify net profit tracker" },
+  ],
+  "how-to-price-products-for-30-percent-margin": [
+    { href: "/calculators/profit-margin", label: "Free profit margin calculator" },
+    { href: "/calculators/retail-markup", label: "Free retail markup calculator" },
+  ],
+  "facebook-ads-roas-guide": [
+    { href: "/calculators/meta-ads-roas", label: "Free Meta Ads ROAS calculator" },
+    { href: "/shopify-ad-spend-profit-tracker", label: "Shopify ad spend profit tracker" },
+  ],
+  "amazon-fba-profit-margins-explained": [
+    { href: "/calculators/amazon-fba-profit", label: "Free Amazon FBA profit calculator" },
+    { href: "/pricing", label: "See GetProfitCalc pricing" },
+  ],
+  "dropshipping-profit-calculator-guide": [
+    { href: "/calculators/dropshipping-profit", label: "Free dropshipping profit calculator" },
+    { href: "/dropshipping-profit-tracker", label: "Dropshipping profit tracker" },
+  ],
+  "freelance-pricing-guide": [
+    { href: "/calculators/freelancer-profit", label: "Free freelancer profit calculator" },
+  ],
+  "google-ads-roi-vs-roas": [
+    { href: "/calculators/google-ads-roi", label: "Free Google Ads ROI calculator" },
+    { href: "/shopify-ad-spend-profit-tracker", label: "Shopify ad spend profit tracker" },
+  ],
+  "ecommerce-break-even-analysis": [
+    { href: "/calculators/break-even-point", label: "Free break-even calculator" },
+    { href: "/shopify-profit-calculator", label: "Shopify profit tracker" },
+  ],
+};
+
 interface BlogPostClientProps {
   blog: BlogPost;
 }
 
 export default function BlogPostClient({ blog }: BlogPostClientProps) {
-  useEffect(() => {
-    // Add JSON-LD structured data for SEO
-    const script = document.createElement("script");
-    script.type = "application/ld+json";
-    script.text = JSON.stringify({
-      "@context": "https://schema.org",
-      "@type": "BlogPosting",
-      headline: blog.title,
-      image: blog.featuredImage,
-      datePublished: blog.publishedAt,
-      dateModified: blog.publishedAt,
-      author: {
-        "@type": "Person",
-        name: blog.authorName,
-      },
-      publisher: {
-        "@type": "Organization",
-        name: "GetProfitCalc",
-        logo: {
-          "@type": "ImageObject",
-          url: `${process.env.NEXT_PUBLIC_SITE_URL}/logo.png`,
-        },
-      },
-      description: blog.excerpt,
-      articleBody: blog.content,
-      keywords: [...blog.categories, ...blog.tags].join(", "),
-    });
-    document.head.appendChild(script);
-
-    return () => {
-      document.head.removeChild(script);
-    };
-  }, [blog]);
+  // BlogPosting JSON-LD is server-rendered in page.tsx.
 
   const formatDate = (date: string) => {
     return new Date(date).toLocaleDateString("en-US", {
@@ -295,6 +299,26 @@ export default function BlogPostClient({ blog }: BlogPostClientProps) {
                   >
                     {tag}
                   </Badge>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Relevant calculator / product links */}
+        {POST_LINKS[blog.slug] && (
+          <div className="bg-[var(--color-card)] border border-[var(--color-border)] rounded-lg p-6 mb-12">
+            <h2 className="font-semibold text-lg text-[var(--color-foreground)] mb-3">
+              Try it with your own numbers
+            </h2>
+            <div className="flex flex-wrap gap-3">
+              {POST_LINKS[blog.slug].map((l) => (
+                <Link
+                  key={l.href}
+                  href={l.href}
+                  className="text-sm font-medium text-[var(--color-primary)] underline underline-offset-2"
+                >
+                  {l.label} →
                 </Link>
               ))}
             </div>

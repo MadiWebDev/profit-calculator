@@ -3,6 +3,8 @@ import Link from "next/link";
 import { ArrowLeft, Key, Lock, Activity, BookOpen, Code2, ChevronRight } from "lucide-react";
 
 export const metadata: Metadata = {
+  // Self-canonical: this page had none (verified live 2026-12-30).
+  alternates: { canonical: "/docs/api" },
   title: "API Reference | GetProfitCalc",
   description: "REST API reference for GetProfitCalc — access your profit, order, and summary data programmatically.",
 };

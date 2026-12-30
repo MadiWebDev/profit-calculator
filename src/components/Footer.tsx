@@ -19,6 +19,12 @@ const productLinks = [
   { href: "/features",            label: "Features" },
   { href: "/pricing",             label: "Pricing" },
   { href: "/compare/profitcalc-io", label: "Compare" },
+  { href: "/use-cases",           label: "Use Cases" },
+  { href: "/shopify-profit-calculator", label: "Shopify Profit Tracker" },
+  { href: "/best-shopify-profit-tracker", label: "Best Shopify Profit Tracker" },
+  { href: "/dropshipping-profit-tracker", label: "Dropshipping Profit Tracker" },
+  { href: "/cod-profit-tracking-shopify", label: "COD Profit Tracking" },
+  { href: "/multi-store-profit-tracking", label: "Multi-Store Tracking" },
   // SEO Phase 1: /dashboard and /onboarding are private app pages
   // (302 to /auth/login for logged-out visitors, including Googlebot).
   // They must not be linked sitewide. /docs/api stays: it is public
@@ -75,6 +81,7 @@ const companyLinks = [
   { href: "/terms-of-service",  label: "Terms of Service" },
   { href: "/refund-policy",     label: "Refund Policy" },
   { href: "/data-deletion",     label: "Data Deletion" },
+  { href: "/dpa",               label: "DPA" },
 ];
 
 function FooterLinkList({ title, links }: { title: string; links: { href: string; label: string }[] }) {
