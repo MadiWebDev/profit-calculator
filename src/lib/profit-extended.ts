@@ -84,6 +84,51 @@ export function normalizeTaxInclusive(
 }
 
 /**
+ * The ONE per-order cost breakdown every surface must use (Overview
+ * headline + chart, Profit page/API, P&L): extended costs — packaging,
+ * COD fee, subscription share, RTO loss, expense allocation — fold into
+ * otherCosts on top of the merchant-entered otherCosts. Surfaces that
+ * built their own field list silently dropped these and disagreed.
+ */
+export function extendedOtherCosts(
+  input: Pick<
+    ExtendedOrderInput,
+    | "otherCosts"
+    | "packagingCost"
+    | "codFee"
+    | "subscriptionShare"
+    | "rtoLoss"
+    | "expenseAllocation"
+  >,
+): number {
+  return (
+    toMoney(input.otherCosts) +
+    toMoney(input.packagingCost) +
+    toMoney(input.codFee) +
+    toMoney(input.subscriptionShare) +
+    toMoney(input.rtoLoss) +
+    toMoney(input.expenseAllocation)
+  );
+}
+
+/** Core-engine OrderCosts for one order, extended costs folded in. */
+export function toOrderCosts(input: ExtendedOrderInput): OrderCosts {
+  return {
+    grossRevenue: input.grossRevenue,
+    discounts: input.discounts,
+    shippingRevenue: input.shippingRevenue,
+    shippingCost: input.shippingCost,
+    totalCogs: input.totalCogs,
+    transactionFees: input.transactionFees,
+    taxes: input.taxes,
+    refundAmount: input.refundAmount,
+    chargebackAmount: input.chargebackAmount,
+    adSpendAllocated: input.adSpendAllocated,
+    otherCosts: extendedOtherCosts(input),
+  };
+}
+
+/**
  * True net profit for one order, with the full breakdown.
  * Cancelled orders are handled by callers (dashboard metrics exclude
  * them by default); this function itself is order-agnostic so unit
@@ -98,16 +143,9 @@ export function calcTrueNetProfit(input: ExtendedOrderInput): ProfitBreakdown {
     taxes = split.taxes;
   }
   const core = calcOrderProfit({
-    ...input,
+    ...toOrderCosts(input),
     grossRevenue,
     taxes,
-    otherCosts:
-      toMoney(input.otherCosts) +
-      toMoney(input.packagingCost) +
-      toMoney(input.codFee) +
-      toMoney(input.subscriptionShare) +
-      toMoney(input.rtoLoss) +
-      toMoney(input.expenseAllocation),
   });
   const netMargin = core.netRevenue > 0 ? round((core.netProfit / core.netRevenue) * 100) : 0;
   return {
