@@ -61,7 +61,8 @@ export async function GET(req: Request) {
 }
 
 export async function PATCH(req: Request) {
-  const result = await requireAuth(req);
+  // Team-wide preferences (incl. the Slack webhook) — viewers are read-only.
+  const result = await requireAuth(req, { permission: "write:data" });
   if (result instanceof Response) return result;
   const { session } = result;
 

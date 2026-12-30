@@ -78,7 +78,7 @@ export async function GET(req: Request) {
 }
 
 export async function PATCH(req: Request) {
-  const authed = await requireAuth(req, { rateLimitKey: "workspace-settings-patch" });
+  const authed = await requireAuth(req, { rateLimitKey: "workspace-settings-patch", permission: "write:data" });
   if (authed instanceof NextResponse) return authed;
   const parsed = await parseBody(req, PatchSchema);
   if ("response" in parsed) return parsed.response;

@@ -201,6 +201,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             } | null;
           if (dbUser) {
             if (dbUser.teamId) token.teamId = String(dbUser.teamId);
+            else { token.teamId = undefined; token.teamRole = undefined; }
             if (dbUser.plan)   token.plan   = dbUser.plan;
             // platformRole is the source of truth; fall back to legacy role
             token.role = dbUser.platformRole ?? (dbUser.role === "superAdmin" ? "superAdmin" : "user");

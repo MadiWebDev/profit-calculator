@@ -25,10 +25,14 @@ export interface AuthedSession {
  *   requireSubscription — when true (default), archived accounts get 402
  *   permission          — team permission required (403 when the caller's
  *                         team role doesn't grant it; viewer is read-only)
+ *   allowNonMember      — account-security routes ONLY (2FA, sessions,
+ *                         account deletion): a user removed from a team
+ *                         must still secure/delete their own account.
+ *                         Never use for workspace data.
  */
 export async function requireAuth(
   req: Request,
-  options: { rateLimitKey?: string; requireSubscription?: boolean; permission?: Permission } = {}
+  options: { rateLimitKey?: string; requireSubscription?: boolean; permission?: Permission; allowNonMember?: boolean } = {}
 ): Promise<{ session: AuthedSession } | NextResponse> {
   const requireSubscription = options.requireSubscription !== false; // default true
 
@@ -76,16 +80,20 @@ export async function requireAuth(
     if (csrfBlock) return csrfBlock;
   }
 
-  // ── Team permission gate ───────────────────────────────────────────────────
-  // When a permission is required, the role is ALWAYS read fresh from the DB
-  // — never trusted from the JWT — so demotions/promotions take effect
-  // immediately instead of lingering until the next sign-in. The JWT role is
-  // only used as a display hint when no permission is being enforced.
-  let teamRole: TeamRole | null = null;
-  if (options.permission) {
-    teamRole = await getTeamRole(user.teamId, user.id);
-  } else {
-    teamRole = user.teamRole ?? null;
+  // ── Active-membership + team permission gate ───────────────────────────────
+  // Membership is ALWAYS verified fresh from the DB — never trusted from
+  // the JWT (valid up to 30 days). A removed member therefore loses API
+  // access immediately, and demotions/promotions take effect at once
+  // instead of lingering until the next sign-in.
+  const teamRole: TeamRole | null = await getTeamRole(user.teamId, user.id);
+  if (!teamRole && !options.allowNonMember) {
+    return NextResponse.json(
+      {
+        error: "You no longer have access to this workspace.",
+        code: "NOT_A_MEMBER",
+      },
+      { status: 403 }
+    );
   }
   if (options.permission && !can(teamRole, options.permission)) {
     return NextResponse.json(

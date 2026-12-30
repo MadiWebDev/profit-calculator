@@ -18,7 +18,7 @@ const Schema = z.object({ confirm: z.literal("DELETE MY ACCOUNT") }).strict();
  * in a request handler, by design.
  */
 export async function POST(req: Request) {
-  const result = await requireAuth(req);
+  const result = await requireAuth(req, { allowNonMember: true, requireSubscription: false });
   if (result instanceof NextResponse) return result;
   const { session } = result;
   const stepUp = await requireStepUpIf2fa(req, session.userId, "data-deletion");

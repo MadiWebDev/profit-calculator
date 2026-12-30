@@ -9,7 +9,7 @@ import { recordSecurityEvent } from "@/lib/security-events";
 
 /** GET /api/auth/sessions — list this user's devices/sessions. */
 export async function GET(req: Request) {
-  const result = await requireAuth(req);
+  const result = await requireAuth(req, { allowNonMember: true, requireSubscription: false });
   if (result instanceof NextResponse) return result;
   const { session } = result;
   await connectDB();
@@ -24,7 +24,7 @@ export async function GET(req: Request) {
 
 /** POST /api/auth/sessions — revoke one device, or all (revokeAll=true). */
 export async function POST(req: Request) {
-  const result = await requireAuth(req);
+  const result = await requireAuth(req, { allowNonMember: true, requireSubscription: false });
   if (result instanceof NextResponse) return result;
   const { session } = result;
   const parsed = await parseBody(req, z.object({ deviceId: z.string().min(1).max(64).optional(), revokeAll: z.boolean().optional().default(false) }).strict());

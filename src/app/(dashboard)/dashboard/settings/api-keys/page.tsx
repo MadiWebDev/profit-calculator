@@ -5,6 +5,7 @@ import ApiKeyModel from "@/models/ApiKey";
 import { ApiKeysClient } from "./ApiKeysClient";
 import type { UserRole, UserPlan } from "@/components/dashboard/RoleContext";
 import { getAccountStatus } from "@/lib/trial";
+import { getTeamRole } from "@/lib/permissions";
 
 async function getApiKeys(teamId: string) {
   await connectDB();
@@ -31,8 +32,13 @@ export default async function ApiKeysPage() {
 
   const user = session.user as { id?: string; teamId?: string; plan?: UserPlan; role?: UserRole };
  
-  // Hard gate: owner only
   if (!user.teamId) redirect("/onboarding");
+  // Hard gate: manage:apikeys is owner+admin (src/lib/permissions.ts),
+  // checked fresh from the DB — members/viewers never see key metadata.
+  const teamRole = user.id ? await getTeamRole(user.teamId, user.id) : null;
+  if (user.role !== "superAdmin" && teamRole !== "owner" && teamRole !== "admin") {
+    redirect("/dashboard/settings");
+  }
 
   const [keys, accountStatus] = await Promise.all([
     getApiKeys(user.teamId),

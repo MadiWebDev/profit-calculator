@@ -32,7 +32,7 @@ const SyncSchema = z
 
 export async function POST(req: Request) {
   // Allow archived accounts to call billing sync immediately upon checkout completion
-  const authRes = await requireAuth(req, { requireSubscription: false });
+  const authRes = await requireAuth(req, { requireSubscription: false, permission: "manage:billing" });
   if (authRes instanceof NextResponse) return authRes;
   const { session } = authRes;
 

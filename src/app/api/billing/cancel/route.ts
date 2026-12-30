@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { withRateLimit } from "@/lib/rate-limit";
-import { auth } from "@/lib/auth";
+import { requireAuth } from "@/lib/api-helpers";
 import {
   paddleCancelSubscription,
   paddleClearScheduledChange,
@@ -22,8 +22,17 @@ import { logger } from "@/lib/logger";
 export async function POST(req: Request) {
   const rl = await withRateLimit(req, "strict", "billing-cancel");
   if (rl) return rl;
-  const session = await auth();
-  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  // Billing is owner-only (manage:billing) — a member/viewer/removed
+  // member must never cancel the workspace subscription.
+  // requireSubscription:false: an archived owner must still be able to
+  // manage/cancel billing.
+  const authed = await requireAuth(req, {
+    rateLimitKey: "billing-cancel-auth",
+    permission: "manage:billing",
+    requireSubscription: false,
+  });
+  if (authed instanceof NextResponse) return authed;
+  const { session } = authed;
 
   // Optional body { effectiveFrom: "immediately" | "next_billing_period" };
   // no body keeps the original period-end behaviour.
@@ -48,8 +57,7 @@ export async function POST(req: Request) {
   try {
     await connectDB();
 
-    const teamId = (session.user as { teamId?: string }).teamId;
-    if (!teamId) return NextResponse.json({ error: "No team found" }, { status: 400 });
+    const teamId = session.teamId;
 
     const sub = await SubscriptionModel.findOne({ teamId });
     if (!sub) {
@@ -112,7 +120,7 @@ export async function POST(req: Request) {
     if (outcome.audit) {
       await logAudit({
         teamId: new mongoose.Types.ObjectId(teamId),
-        userId: new mongoose.Types.ObjectId(session.user.id as string),
+        userId: new mongoose.Types.ObjectId(session.userId),
         action: "subscription.cancelled",
         description: `Subscription cancelled via settings (plan: ${sub.plan}, interval: ${sub.interval}, effective: ${effectiveFrom})`,
       });

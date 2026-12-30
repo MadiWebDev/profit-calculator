@@ -31,7 +31,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const authed = await requireAuth(req, { rateLimitKey: "scheduled-reports-post" });
+  const authed = await requireAuth(req, { rateLimitKey: "scheduled-reports-post", permission: "write:data" });
   if (authed instanceof NextResponse) return authed;
   const { session } = authed;
   const parsed = await parseBody(req, CreateSchema);

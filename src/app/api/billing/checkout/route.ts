@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { withRateLimit } from "@/lib/rate-limit";
-import { auth } from "@/lib/auth";
+import { requireAuth } from "@/lib/api-helpers";
 import { getPriceId, paddleCreateCheckout } from "@/lib/billing";
 import type { BillingInterval, PlanKey } from "@/lib/billing";
 import { connectDB } from "@/lib/db";
@@ -14,8 +14,17 @@ export async function POST(req: Request) {
   const rl = await withRateLimit(req, "strict", "billing-checkout");
   if (rl) return rl;
 
-  const session = await auth();
-  if (!session?.user?.email) {
+  // Owner-only (manage:billing): a member/viewer must never start a
+  // checkout that changes the workspace plan.
+  // requireSubscription:false: an archived owner must be able to pay.
+  const authed = await requireAuth(req, {
+    rateLimitKey: "billing-checkout-auth",
+    permission: "manage:billing",
+    requireSubscription: false,
+  });
+  if (authed instanceof NextResponse) return authed;
+  const { session } = authed;
+  if (!session.email) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -32,18 +41,12 @@ export async function POST(req: Request) {
     }
 
     await connectDB();
-    const user = await UserModel.findOne({ email: session.user.email });
+    const user = await UserModel.findOne({ email: session.email });
     if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
-    const teamId  = (session.user as { teamId?: string }).teamId ?? "";
-    // Never create a checkout that webhooks cannot provision: without a
-    // teamId, custom_data is empty and subscription.created is skipped.
-    if (!teamId) {
-      return NextResponse.json(
-        { error: "No team found for this account. Please sign out and back in, then try again." },
-        { status: 400 }
-      );
-    }
+    // requireAuth guarantees a teamId, so custom_data always carries
+    // it and subscription.created can provision the workspace.
+    const teamId = session.teamId;
     const priceId = getPriceId(plan, interval);
 
     if (!priceId) {

@@ -13,7 +13,7 @@ const Schema = z.object({ password: z.string().min(1), code: z.string().min(6).m
 
 /** POST /api/auth/2fa/disable — requires password + a valid TOTP code. */
 export async function POST(req: Request) {
-  const result = await requireAuth(req);
+  const result = await requireAuth(req, { allowNonMember: true, requireSubscription: false });
   if (result instanceof NextResponse) return result;
   const { session } = result;
   const parsed = await parseBody(req, Schema);

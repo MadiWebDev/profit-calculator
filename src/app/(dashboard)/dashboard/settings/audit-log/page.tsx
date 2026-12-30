@@ -6,6 +6,7 @@ import UserModel from "@/models/User";
 import { AuditLogClient } from "./AuditLogClient";
 import mongoose from "mongoose";
 import type { UserRole, UserPlan } from "@/components/dashboard/RoleContext";
+import { getTeamRole } from "@/lib/permissions";
 
 const PAGE_SIZE = 50;
 
@@ -62,6 +63,11 @@ export default async function AuditLogPage({
   const user = session.user as { id?: string; teamId?: string; plan?: UserPlan; role?: UserRole };
 
   if (!user.teamId) redirect("/onboarding");
+  // view:audit is owner+admin (src/lib/permissions.ts), checked fresh.
+  const teamRole = user.id ? await getTeamRole(user.teamId, user.id) : null;
+  if (user.role !== "superAdmin" && teamRole !== "owner" && teamRole !== "admin") {
+    redirect("/dashboard/settings");
+  }
 
   const params = (await (searchParams ?? Promise.resolve({}))) as { page?: string; action?: string };
   const page   = Math.max(1, parseInt(params.page ?? "1", 10) || 1);

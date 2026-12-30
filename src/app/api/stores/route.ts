@@ -20,16 +20,12 @@ const CreateStoreSchema = z
   })
   .strict();
 
-export async function GET() {
-  const { auth } = await import("@/lib/auth");
-  const session = await auth();
-  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const teamId = (session.user as { teamId?: string }).teamId;
-  if (!teamId) return NextResponse.json({ stores: [] });
-
-  const { checkSubscription } = await import("@/lib/api-helpers");
-  const block = await checkSubscription(teamId);
-  if (block) return block;
+export async function GET(req: Request) {
+  // requireAuth verifies active membership fresh from the DB, so a
+  // removed member cannot list the workspace's stores on a stale JWT.
+  const authed = await requireAuth(req, { rateLimitKey: "stores-list" });
+  if (authed instanceof NextResponse) return authed;
+  const teamId = authed.session.teamId;
 
   await connectDB();
   const stores = await StoreModel.find({ teamId: toObjectId(teamId), isActive: true })
@@ -40,7 +36,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const authed = await requireAuth(req, { rateLimitKey: "stores-create" });
+  const authed = await requireAuth(req, { rateLimitKey: "stores-create", permission: "write:data" });
   if (authed instanceof NextResponse) return authed;
   const { session } = authed;
 

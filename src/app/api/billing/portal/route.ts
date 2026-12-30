@@ -26,7 +26,7 @@
 
 import { NextResponse } from "next/server";
 import { withRateLimit } from "@/lib/rate-limit";
-import { auth } from "@/lib/auth";
+import { requireAuth } from "@/lib/api-helpers";
 import { connectDB } from "@/lib/db";
 import { isPaddleSubscriptionId, paddleRequest } from "@/lib/billing";
 import TeamModel from "@/models/Team";
@@ -43,18 +43,17 @@ export async function POST(req: Request) {
   const rl = await withRateLimit(req, "strict", "billing-portal");
   if (rl) return rl;
 
-  // 1. Authenticate — resolve teamId from the JWT session (never from request body)
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const user   = session.user as { id?: string; teamId?: string; email?: string };
-  const teamId = user.teamId;
-
-  if (!teamId) {
-    return NextResponse.json({ error: "No team found for this account" }, { status: 400 });
-  }
+  // 1. Authenticate + owner-only billing permission (manage:billing).
+  //    teamId is resolved server-side, never from the request body.
+  //    requireSubscription:false: an archived owner must still reach
+  //    the portal to fix payment.
+  const authed = await requireAuth(req, {
+    rateLimitKey: "billing-portal-auth",
+    permission: "manage:billing",
+    requireSubscription: false,
+  });
+  if (authed instanceof NextResponse) return authed;
+  const teamId = authed.session.teamId;
 
   // 2. Resolve the Paddle customerId server-side from the DB
   await connectDB();

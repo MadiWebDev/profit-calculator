@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { withRateLimit, rateLimit } from "@/lib/rate-limit";
-import { auth } from "@/lib/auth";
-import { checkSubscription } from "@/lib/api-helpers";
+import { requireAuth } from "@/lib/api-helpers";
 import { connectDB } from "@/lib/db";
 import OrderModel from "@/models/Order";
 import AdSpendDailyModel from "@/models/AdSpendDaily";
 import InsightModel from "@/models/Insight";
 import { normalizeReportOrders } from "@/lib/reporting";
+import { extendedOtherCosts } from "@/lib/profit-extended";
 import { detectAnomalies, forecastSeries, type DailyPoint } from "@/lib/analytics";
 import { logger } from "@/lib/logger";
 import { fail } from "@/lib/validation";
@@ -38,14 +38,13 @@ export async function POST(req: Request) {
   const rl = await withRateLimit(req, "strict", "ai-insights");
   if (rl) return rl;
 
-  const session = await auth();
-  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-  const user = session.user as { teamId?: string; plan?: string };
-  if (!user.teamId) return NextResponse.json({ error: "No team" }, { status: 400 });
-
-  const block = await checkSubscription(user.teamId);
-  if (block) return block;
+  // Through requireAuth like every other route: active membership is
+  // verified fresh (removed members lose access immediately), 2FA and
+  // the archived-account gate are enforced, and the effective plan
+  // comes from the DB instead of a stale JWT claim.
+  const authed = await requireAuth(req, { rateLimitKey: "ai-insights-auth" });
+  if (authed instanceof NextResponse) return authed;
+  const user = { teamId: authed.session.teamId, plan: authed.session.plan };
 
   // Plan gate: AI insights are a boolean feature (Growth/Pro, and
   // trials on Growth limits); the plan's aiInsightsFrequency decides
@@ -118,6 +117,9 @@ export async function POST(req: Request) {
       shippingCost: o.shippingCost, totalCogs: o.totalCogs, transactionFees: o.transactionFees,
       taxes: o.taxes, refundAmount: o.refundAmount, chargebackAmount: o.chargebackAmount,
       adSpendAllocated: o.adSpendAllocated,
+      // Shared breakdown: extended costs fold into otherCosts (parity
+      // with Overview/Profit — omitting them overstated profit here).
+      otherCosts: extendedOtherCosts(o),
     }));
 
     // Normalize to the team's base currency before aggregating — never sum
