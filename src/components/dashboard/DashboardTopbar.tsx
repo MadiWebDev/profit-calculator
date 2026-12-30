@@ -9,16 +9,17 @@ import { CurrencySelector } from "@/components/dashboard/CurrencySelector";
 import { CurrencyConverter } from "@/components/currency/CurrencyConverter";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
-import type { UserRole, UserPlan } from "@/components/dashboard/RoleContext";
+import type { UserRole, UserPlan, TeamRole } from "@/components/dashboard/RoleContext";
 
 interface DashboardTopbarProps {
   userName?: string;
   userEmail?: string;
   plan?: UserPlan;
   role?: UserRole;
+  teamRole?: TeamRole | null;
 }
 
-export function DashboardTopbar({ userName, userEmail, plan, role }: DashboardTopbarProps) {
+export function DashboardTopbar({ userName, userEmail, plan, role, teamRole }: DashboardTopbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const pathname = usePathname();
 
@@ -66,7 +67,7 @@ export function DashboardTopbar({ userName, userEmail, plan, role }: DashboardTo
             >
               <X className="h-4 w-4" />
             </button>
-            <DashboardSidebar userName={userName} userEmail={userEmail} plan={plan} role={role} />
+            <DashboardSidebar userName={userName} userEmail={userEmail} plan={plan} role={role} teamRole={teamRole} />
           </div>
         </div>
       )}

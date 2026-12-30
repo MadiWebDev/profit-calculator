@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { getAccountStatus, type TrialInfo } from "@/lib/trial";
+import { getTeamRole } from "@/lib/permissions";
 import { getEffectivePlan, getUsage } from "@/lib/entitlements";
 import { planDisplayName } from "@/lib/plan-copy";
 import { BILLING_URL } from "@/lib/plan-limit-client";
@@ -137,6 +138,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   }
 
   const user = session.user as {
+    id?: string | null;
     name?: string | null;
     email?: string | null;
     plan?: UserPlan;
@@ -147,22 +149,32 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   const teamId: string = user.teamId ?? "";
 
-  // The caller's team membership role, resolved at sign-in into the JWT
-  // (src/lib/auth.ts) — this is what makes canWrite real for viewers.
-  // Anything unexpected falls back to null (permissive client default;
-  // the server still enforces write:data on every mutation).
-  const teamRole: TeamRole | null =
+  // The caller's team membership role. Resolved FRESH from the DB —
+  // the JWT copy (src/lib/auth.ts) goes stale on promotion/demotion/
+  // removal, and gating nav on a stale or missing value is how the
+  // Team/Billing/API items disappeared for workspace owners. The JWT
+  // value is only a fallback if the DB read fails; the server still
+  // enforces permissions on every API request regardless.
+  const jwtTeamRole: TeamRole | null =
     user.teamRole === "owner" || user.teamRole === "admin" ||
     user.teamRole === "member" || user.teamRole === "viewer"
       ? user.teamRole
       : null;
+  let teamRole: TeamRole | null = jwtTeamRole;
+  if (teamId && user.id) {
+    try {
+      teamRole = await getTeamRole(teamId, user.id);
+    } catch {
+      teamRole = jwtTeamRole;
+    }
+  }
 
   // ── Trial / archival / authoritative live plan check (reads DB every request) ──
   const trialInfo = teamId
     ? await getAccountStatus(teamId)
     : null;
 
-  const role: UserRole = user.role ?? "owner";
+  const role: UserRole = user.role ?? "user";
   // Always prefer the fresh DB plan from Subscription / Team over stale JWT session
   const plan: UserPlan = (trialInfo?.plan as UserPlan) || user.plan || "free";
 
@@ -223,6 +235,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
             userEmail={user.email ?? ""}
             plan={plan}
             role={role}
+            teamRole={teamRole}
             collapsible
           />
         </div>
@@ -249,6 +262,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
             userEmail={user.email ?? ""}
             plan={plan}
             role={role}
+            teamRole={teamRole}
           />
 
           {/* Desktop topbar strip */}

@@ -34,6 +34,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { useRole } from "@/components/dashboard/RoleContext";
+import { PLAN_LIMITS } from "@/lib/plans";
 import {
   BILLING_URL,
   PlanLimitNotice,
@@ -153,11 +154,16 @@ export default function TeamPage() {
         else setError(j.error ?? "Invite could not be sent.");
         return;
       }
-      setSuccess(
-        resend
-          ? `Invite re-sent to ${inviteEmail}.`
-          : `Invite sent to ${inviteEmail} as ${ROLE_LABEL[inviteRole]}.`
-      );
+      if (j.emailSent === false) {
+        // Invite exists but the email failed — never claim it was sent.
+        setError(j.warning ?? "The invite was created, but the email could not be sent. Use Resend to try again.");
+      } else {
+        setSuccess(
+          resend
+            ? `Invite re-sent to ${inviteEmail}.`
+            : `Invite sent to ${inviteEmail} as ${ROLE_LABEL[inviteRole]}.`
+        );
+      }
       if (!resend) setEmail("");
       await load();
     } catch {
@@ -216,7 +222,11 @@ export default function TeamPage() {
   };
 
   const activeMembers = (members ?? []).filter((m) => m.status === "active");
-  const ownerOnly = seats !== null && seats.limit <= 1;
+  // Seat limit from /api/usage (trial-aware); fall back to the plan's
+  // limit so a Free/Starter owner always sees the honest upgrade gate
+  // instead of an invite form the server would reject.
+  const seatLimit = seats?.limit ?? PLAN_LIMITS[plan].teamMembers;
+  const ownerOnly = seatLimit <= 1;
   const seatsFull = seats !== null && seats.limit > 1 && seats.used >= seats.limit;
 
   return (
@@ -407,7 +417,8 @@ export default function TeamPage() {
                   <p className="text-sm text-[var(--color-muted-foreground)]">
                     Team invites are not included on your{" "}
                     <span className="font-semibold capitalize">{plan}</span> plan — this
-                    workspace is owner-only. Growth includes 1 extra member, Pro includes 5.
+                    workspace is owner-only. Growth includes you plus 1 teammate
+                    (owner + 1), Pro includes you plus 5 (owner + 5).
                   </p>
                   <Link href={BILLING_URL}>
                     <Button size="sm" className="gap-2">
@@ -462,8 +473,9 @@ export default function TeamPage() {
                     </div>
                   </div>
                   <p className="text-xs text-[var(--color-muted-foreground)]">
-                    Admins can manage the workspace and billing. Members can edit data.
-                    Viewers are read-only. Invites expire after 72 hours.
+                    Admins can manage the team and workspace settings. Only the
+                    owner can manage billing. Members can edit data. Viewers are
+                    read-only. Invites expire after 72 hours.
                   </p>
                   <Button
                     type="submit"

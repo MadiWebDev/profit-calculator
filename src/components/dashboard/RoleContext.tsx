@@ -3,11 +3,13 @@
 import { createContext, useContext } from "react";
 
 /**
- * Two-role model:
+ * Platform role (JWT `role`) — who operates the site, NOT what the
+ * caller may do in their workspace (that is TeamRole below):
  *   superAdmin — website operator (internal admin panel, user management)
- *   owner      — paying subscriber (full access to their workspace)
+ *   user       — normal account; workspace authority comes from teamRole
+ * ("owner" is a legacy value old sessions may still carry.)
  */
-export type UserRole = "superAdmin" | "owner";
+export type UserRole = "superAdmin" | "user" | "owner";
 export type UserPlan = "free" | "starter" | "growth" | "pro";
 
 /**
@@ -24,11 +26,11 @@ export interface RoleContextValue {
   teamRole: TeamRole | null;
   /** False for a team viewer; true for every other known role. */
   canWrite: boolean;
-  /** Always true — owner manages their own workspace */
+  /** Team owner/admin (manage:team in src/lib/permissions.ts) */
   canManageTeam: boolean;
-  /** Always true for owner; superAdmin manages from the admin panel */
+  /** Team owner only (manage:billing); superAdmin uses the admin panel */
   canManageBilling: boolean;
-  /** Always true — owner can edit COGS in their workspace */
+  /** Everyone except a read-only viewer (edit:cogs) */
   canEditCogs: boolean;
   /** Whether this user is the internal superAdmin */
   isSuperAdmin: boolean;
@@ -60,9 +62,12 @@ export function buildRoleContext(role: UserRole, plan: UserPlan, teamRole: TeamR
     // permissive default — the server still enforces write:data, so this
     // only ever affects which buttons are shown, never what succeeds.
     canWrite: teamRole !== "viewer",
-    canManageTeam: true,
-    canManageBilling: !isSuperAdmin, // superAdmin uses admin panel, not billing tab
-    canEditCogs: true,
+    // Mirror src/lib/permissions.ts. Unknown team role (stale session)
+    // keeps the permissive display default; the server enforces the
+    // real permission on every request regardless of what is shown.
+    canManageTeam: teamRole === null || teamRole === "owner" || teamRole === "admin",
+    canManageBilling: !isSuperAdmin && (teamRole === null || teamRole === "owner"),
+    canEditCogs: teamRole !== "viewer",
     isSuperAdmin,
   };
 }

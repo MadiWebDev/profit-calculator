@@ -4,6 +4,7 @@ import { connectDB } from "@/lib/db";
 import { CronRunModel } from "@/models/CronRun";
 import { serializeCronRun } from "@/lib/cron-runner";
 import { CRON_JOBS } from "@/lib/jobs";
+import { getTeamRole } from "@/lib/permissions";
 import { JobsClient } from "./JobsClient";
 
 /**
@@ -15,9 +16,14 @@ export default async function JobsPage() {
   const session = await auth();
   if (!session?.user) redirect("/auth/login");
 
-  const user = session.user as { teamId?: string; role?: string };
+  const user = session.user as { id?: string; teamId?: string; role?: string };
   if (!user.teamId) redirect("/onboarding");
-  if (user.role !== "owner" && user.role !== "admin") redirect("/dashboard/settings");
+  // Team role, not platform role: a normal workspace owner is platform
+  // role "user", so checking user.role here locked every owner out.
+  const teamRole = user.id ? await getTeamRole(user.teamId, user.id) : null;
+  if (user.role !== "superAdmin" && teamRole !== "owner" && teamRole !== "admin") {
+    redirect("/dashboard/settings");
+  }
 
   await connectDB();
   const latest = await CronRunModel.aggregate([

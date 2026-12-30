@@ -14,15 +14,22 @@ import {
 import { cn } from "@/lib/utils";
 import { UsageMeter } from "@/components/dashboard/UsageMeter";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import type { UserRole, UserPlan } from "@/components/dashboard/RoleContext";
+import type { UserRole, UserPlan, TeamRole } from "@/components/dashboard/RoleContext";
+import { isNavItemVisible, navItemMatchesQuery } from "@/components/dashboard/nav-visibility";
 
 interface NavItem {
   href: string;
   label: string;
   icon: React.ElementType;
   exact?: boolean;
-  /** Shown only to owner/superAdmin platform roles. */
-  ownerOnly?: boolean;
+  /**
+   * Minimum TEAM role that sees this item ("admin" = owner+admin,
+   * "owner" = owner only), mirroring src/lib/permissions.ts. Never gate
+   * on the platform role: a normal workspace owner is platform "user".
+   */
+  minTeamRole?: "admin" | "owner";
+  /** Extra sidebar-search terms beyond the label. */
+  keywords?: string[];
 }
 
 interface NavGroup { title: string; items: NavItem[] }
@@ -104,12 +111,12 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/dashboard/currency", label: "Currency", icon: Coins },
       { href: "/dashboard/tax", label: "Tax / VAT", icon: Receipt },
       { href: "/dashboard/notifications", label: "Notifications", icon: Bell },
-      { href: "/dashboard/team", label: "Team", icon: Users, ownerOnly: true },
-      { href: "/dashboard/settings/api-keys", label: "API & Webhooks", icon: Key, ownerOnly: true },
-      { href: "/dashboard/settings?tab=billing", label: "Billing", icon: Wallet, ownerOnly: true },
-      { href: "/dashboard/settings/audit-log", label: "Audit Log", icon: ClipboardList, ownerOnly: true },
+      { href: "/dashboard/team", label: "Team", icon: Users, minTeamRole: "admin", keywords: ["invite", "members", "teammates", "seats", "roles"] },
+      { href: "/dashboard/settings/api-keys", label: "API & Webhooks", icon: Key, minTeamRole: "admin", keywords: ["api keys", "webhooks", "tokens"] },
+      { href: "/dashboard/settings?tab=billing", label: "Billing", icon: Wallet, minTeamRole: "owner", keywords: ["plan", "subscription", "upgrade", "payment", "invoice"] },
+      { href: "/dashboard/settings/audit-log", label: "Audit Log", icon: ClipboardList, minTeamRole: "admin", keywords: ["audit", "activity", "history"] },
       { href: "/dashboard/security", label: "Security", icon: ShieldCheck },
-      { href: "/dashboard/settings/jobs", label: "Jobs", icon: Clock, ownerOnly: true },
+      { href: "/dashboard/settings/jobs", label: "Jobs", icon: Clock, minTeamRole: "admin", keywords: ["cron", "background jobs", "sync jobs"] },
       { href: "/dashboard/settings", label: "All Settings", icon: Settings },
     ],
   },
@@ -128,6 +135,8 @@ interface DashboardSidebarProps {
   userEmail?: string;
   plan?: UserPlan;
   role?: UserRole;
+  /** Team membership role (owner/admin/member/viewer) — gates nav items. */
+  teamRole?: TeamRole | null;
   /**
    * Enable the desktop wide-collapse (expanded ↔ icon-only). Only the
    * desktop instance in the dashboard layout passes this — the mobile
@@ -142,6 +151,7 @@ export function DashboardSidebar({
   userEmail = "",
   plan,
   role = "owner",
+  teamRole = null,
   collapsible = false,
 }: DashboardSidebarProps) {
   const pathname = usePathname();
@@ -275,17 +285,21 @@ export function DashboardSidebar({
     return NAV_GROUPS.map((g) => ({
       ...g,
       items: g.items.filter((item) => {
-        if (item.ownerOnly && role !== "owner" && role !== "superAdmin") return false;
-        if (q && !item.label.toLowerCase().includes(q)) return false;
+        if (!isNavItemVisible(item, { platformRole: role, teamRole })) return false;
+        if (q && !navItemMatchesQuery(item, q)) return false;
         return true;
       }),
     })).filter((g) => g.items.length > 0);
-  }, [query, role]);
+  }, [query, role, teamRole]);
 
   const firstMatch = visibleGroups[0]?.items[0];
 
   const toggleLabel = wideCollapsed ? "Expand sidebar" : "Collapse sidebar";
-  const roleLabel = `${role === "superAdmin" ? "Super Admin" : "Owner"} · ${plan ?? "free"}`;
+  const teamRoleLabel =
+    role === "superAdmin" ? "Super Admin"
+    : teamRole ? teamRole.charAt(0).toUpperCase() + teamRole.slice(1)
+    : "Owner";
+  const roleLabel = `${teamRoleLabel} · ${plan ?? "free"}`;
 
   return (
     <aside
@@ -325,7 +339,7 @@ export function DashboardSidebar({
             )}>
               <Crown className="h-3 w-3 text-yellow-500 flex-shrink-0" />
               <span className="text-yellow-500 truncate">
-                {role === "superAdmin" ? "Super Admin" : "Owner"}
+                {teamRoleLabel}
               </span>
               <span className="text-[var(--color-muted-foreground)] font-normal capitalize truncate">· {plan}</span>
             </div>
@@ -387,6 +401,10 @@ export function DashboardSidebar({
         onScroll={hideTip}
         onMouseLeave={hideTip}
       >
+        {/* Search results and the active page's group are always open:
+            with every group collapsed by default, a searched-for item
+            (e.g. Ad Spend in COSTS) stayed hidden and Enter/clicks
+            appeared swallowed. */}
         {visibleGroups.map((group, groupIndex) => (
           <div key={group.title}>
             {isCollapsed ? (
@@ -407,7 +425,8 @@ export function DashboardSidebar({
                 <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", collapsed[group.title] && "-rotate-90")} />
               </button>
             )}
-            {(isCollapsed || !collapsed[group.title]) && (
+            {(isCollapsed || query.trim() !== "" || !collapsed[group.title] ||
+              group.items.some((i) => isActive(i.href, i.exact))) && (
               <div className="space-y-0.5">
                 {group.items.map(({ href, label, icon: Icon, exact }) => {
                   const active = isActive(href, exact);
@@ -418,6 +437,7 @@ export function DashboardSidebar({
                       href={href}
                       aria-label={isCollapsed ? label : undefined}
                       aria-current={active ? "page" : undefined}
+                      onClick={() => setQuery("")}
                       onMouseEnter={(e) => showTip(label, e.currentTarget)}
                       onMouseLeave={hideTip}
                       onFocus={(e) => showTip(label, e.currentTarget)}
