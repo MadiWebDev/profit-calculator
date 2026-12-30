@@ -4,6 +4,8 @@ import type { LucideIcon } from "lucide-react";
 
 interface StatCardProps {
   label: string;
+  /** Plain-English explanation shown under the label. */
+  sublabel?: string;
   value: string;
   change?: number;   // % change vs prior period
   changeLabel?: string;
@@ -12,7 +14,7 @@ interface StatCardProps {
   className?: string;
 }
 
-export function StatCard({ label, value, change, changeLabel, icon: Icon, highlight, className }: StatCardProps) {
+export function StatCard({ label, sublabel, value, change, changeLabel, icon: Icon, highlight, className }: StatCardProps) {
   const isPos = (change ?? 0) > 0;
   const isNeg = (change ?? 0) < 0;
 
@@ -25,7 +27,12 @@ export function StatCard({ label, value, change, changeLabel, icon: Icon, highli
       )}
     >
       <div className="flex items-start justify-between mb-3">
-        <p className="text-sm text-[var(--color-muted-foreground)] font-medium">{label}</p>
+        <div className="min-w-0">
+          <p className="text-sm text-[var(--color-muted-foreground)] font-medium">{label}</p>
+          {sublabel && (
+            <p className="text-[11px] leading-snug text-[var(--color-muted-foreground)]/80">{sublabel}</p>
+          )}
+        </div>
         {Icon && (
           <span className={cn(
             "flex h-8 w-8 items-center justify-center rounded-lg",
