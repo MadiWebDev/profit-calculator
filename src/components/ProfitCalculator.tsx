@@ -4,13 +4,22 @@ import { useMemo, useCallback, useState, useRef, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { Copy, Share2, RefreshCw, TrendingUp, TrendingDown, Minus, Info, Download } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { getCalculator } from "@/config/calculators";
+import { loadCalculator } from "@/config/calculators/load";
+import type { CalculatorConfig } from "@/types/calculator";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { ResultsChart } from "@/components/ResultsChart";
+import dynamic from "next/dynamic";
+import { ChartSkeleton } from "@/components/ChartSkeleton";
+
+// recharts loads after the calculator paints, not in first-load JS
+// of every calculator page.
+const ResultsChart = dynamic(
+  () => import("@/components/ResultsChart").then((m) => m.ResultsChart),
+  { ssr: false, loading: () => <ChartSkeleton height={280} /> },
+);
 import { cn } from "@/lib/utils";
 import {
   buildCalculatorShareText,
@@ -26,8 +35,49 @@ import { normalizeSavedCurrency } from "@/components/dashboard/CurrencyContext";
 import { logger } from "@/lib/logger";
 
 interface ProfitCalculatorProps {
-  /** Pass only the slug — config is resolved client-side to avoid serializing functions */
+  /** Pass only the slug — the config (with its compute function) is
+   *  loaded client-side, one chunk per calculator, instead of
+   *  importing all configs into every calculator page. */
   slug: string;
+}
+
+export function ProfitCalculator({ slug }: ProfitCalculatorProps) {
+  const [config, setConfig] = useState<CalculatorConfig | null | undefined>(undefined);
+
+  useEffect(() => {
+    let cancelled = false;
+    setConfig(undefined);
+    loadCalculator(slug)
+      .then((c) => {
+        if (!cancelled) setConfig(c ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setConfig(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
+
+  if (config === undefined) {
+    return (
+      <div aria-hidden="true" className="space-y-4 animate-pulse">
+        <div className="h-10 rounded-lg bg-[var(--color-muted)]" />
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="h-64 rounded-xl bg-[var(--color-muted)]" />
+          <div className="h-64 rounded-xl bg-[var(--color-muted)]" />
+        </div>
+      </div>
+    );
+  }
+  if (config === null) {
+    return (
+      <p className="text-sm text-[var(--color-muted-foreground)]">
+        This calculator could not be loaded. Please refresh the page.
+      </p>
+    );
+  }
+  return <ProfitCalculatorInner config={config} />;
 }
 
 function makeFormatOutput(currency: string, locale: string) {
@@ -47,8 +97,7 @@ function ResultTrendIcon({ value }: { value: number }) {
   return <Minus className="h-4 w-4 text-[var(--color-muted-foreground)]" />;
 }
 
-export function ProfitCalculator({ slug }: ProfitCalculatorProps) {
-  const config = getCalculator(slug);
+function ProfitCalculatorInner({ config }: { config: CalculatorConfig }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [copied, setCopied] = useState(false);
