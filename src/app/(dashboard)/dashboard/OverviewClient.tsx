@@ -2,11 +2,18 @@
 
 import { useState, useEffect, useTransition, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, Legend, ComposedChart, Bar, Line,
-  Cell, PieChart, Pie,
-} from "recharts";
+import dynamic from "next/dynamic";
+import { ChartSkeleton } from "@/components/ChartSkeleton";
+
+// recharts loads after the KPI cards paint, not in first-load JS.
+const PerformanceChart = dynamic(
+  () => import("./OverviewCharts").then((m) => m.PerformanceChart),
+  { ssr: false, loading: () => <ChartSkeleton height={260} /> },
+);
+const CostMixPie = dynamic(
+  () => import("./OverviewCharts").then((m) => m.CostMixPie),
+  { ssr: false, loading: () => <ChartSkeleton height={160} /> },
+);
 import {
   DollarSign, TrendingUp, ShoppingCart, Percent,
   Sparkles, RefreshCw, AlertCircle, CheckCircle2,
@@ -63,6 +70,7 @@ interface CostBreakdown {
   shippingCost: number;
   shippingRevenue: number;
   transactionFees: number;
+  otherCosts: number;
   adSpend: number;
   taxes: number;
   netProfit: number;
@@ -117,6 +125,7 @@ interface OverviewData {
   goalProgress: GoalProgress | null;
   hasOrders: boolean;
   hasCogs?: boolean;
+  cogsCoverage?: { total: number; missing: number };
   hasAds?: boolean;
   hasCouriers?: boolean;
   totalOrdersInPeriod: number;
@@ -268,7 +277,7 @@ function OnboardingChecklist({ hasOrders, storesConnected, hasGoals, hasCogs, ha
   const items = [
     { id: "store",  label: "Connect a store",          desc: "Sync your store orders", href: "/onboarding",          done: storesConnected },
     { id: "orders", label: "Import your first orders", desc: "Upload CSV or sync from your store", href: "/dashboard/orders",    done: hasOrders },
-    { id: "cogs",   label: "Set product COGS",          desc: "Accurate margins need accurate costs", href: "/dashboard/products", done: hasCogs },
+    { id: "cogs",   label: "Set product costs (COGS)",  desc: "What your products cost you — set them all in one place", href: "/dashboard/cogs-hub", done: hasCogs },
     { id: "ads",    label: "Connect ad accounts",       desc: "Attribute spend to profit",            href: "/dashboard/ad-spend", done: hasAds },
     { id: "couriers", label: "Connect couriers",        desc: "Track delivery performance",           href: "/dashboard/couriers", done: hasCouriers },
     { id: "goals",  label: "Set a profit goal",         desc: "Track monthly progress at a glance",  href: "/dashboard/goals",    done: hasGoals },
@@ -351,12 +360,15 @@ function WaterfallRow({
 
 // ─── Metric Mini Card ─────────────────────────────────────────────────────────
 
-function MiniCard({ label, value, change, danger, warning }: {
-  label: string; value: string; change?: number; danger?: boolean; warning?: boolean;
+function MiniCard({ label, sublabel, value, change, danger, warning }: {
+  label: string; sublabel?: string; value: string; change?: number; danger?: boolean; warning?: boolean;
 }) {
   return (
     <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-3 sm:p-4 flex flex-col gap-1.5 sm:gap-2 min-w-0">
-      <p className="text-[11px] sm:text-xs font-medium text-[var(--color-muted-foreground)] uppercase tracking-wide truncate">{label}</p>
+      <div className="min-w-0">
+        <p className="text-[11px] sm:text-xs font-medium text-[var(--color-muted-foreground)] uppercase tracking-wide truncate">{label}</p>
+        {sublabel && <p className="text-[10px] leading-snug text-[var(--color-muted-foreground)]/80">{sublabel}</p>}
+      </div>
       <p className={cn("text-base sm:text-xl font-bold tracking-tight truncate",
         danger ? "text-red-500" : warning ? "text-yellow-600 dark:text-yellow-400" : "text-[var(--color-foreground)]")}>
         {value}
@@ -382,6 +394,7 @@ function exportKpiCsv(current: PeriodSummary, cb: CostBreakdown, label: string, 
     ["Gross Margin %",           current.grossMargin.toFixed(2)],
     ["Shipping Cost",            current.totalShippingCost.toFixed(2)],
     ["Transaction Fees",         current.totalFees.toFixed(2)],
+    ["Other Costs",              cb.otherCosts.toFixed(2)],
     ["Total Ad Spend",           current.totalAdSpend.toFixed(2)],
     ["ROAS",                     cb.roas.toFixed(2)],
     ["Net Profit",               current.netProfit.toFixed(2)],
@@ -403,52 +416,19 @@ function exportKpiCsv(current: PeriodSummary, cb: CostBreakdown, label: string, 
   a.click(); URL.revokeObjectURL(url);
 }
 
-// ─── Custom Tooltip ───────────────────────────────────────────────────────────
-
-function ChartTooltip({ active, payload, label, baseCurrency }: {
-  active?: boolean;
-  payload?: Array<{ name: string; value: number; color: string }>;
-  label?: string;
-  baseCurrency: string;
-}) {
-  const { formatMoney } = useCurrency();
-  const { formatDate } = useDisplayTimezone();
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] shadow-xl p-3 text-xs space-y-1 min-w-[140px] sm:min-w-[160px] max-w-[calc(100vw-2rem)]">
-      <p className="font-semibold text-[var(--color-foreground)] border-b border-[var(--color-border)] pb-1 mb-1">
-        {label ? formatDate(label) : ""}
-      </p>
-      {payload.map((p: { name: string; value: number; color: string }) => (
-        <div key={p.name} className="flex items-center justify-between gap-4">
-          <span className="flex items-center gap-1.5 text-[var(--color-muted-foreground)]">
-            <span className="h-2 w-2 rounded-full flex-shrink-0" style={{ background: p.color }} />
-            {p.name === "revenue" ? "Revenue" : p.name === "profit" ? "Net Profit"
-              : p.name === "adSpend" ? "Ad Spend" : p.name === "cogs" ? "COGS"
-              : p.name === "orders" ? "Orders" : p.name}
-          </span>
-          <span className="font-semibold text-[var(--color-foreground)] tabular-nums">
-            {p.name === "orders" ? p.value.toLocaleString() : formatMoney(p.value, baseCurrency)}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export function OverviewClient({ data }: { data: OverviewData }) {
   const {
     current, changes, chartData, costBreakdown: cb,
     statusMap, recentOrders, stores, goalProgress, hasOrders,
-    hasCogs, hasAds, hasCouriers,
+    hasCogs, hasAds, hasCouriers, cogsCoverage,
     totalOrdersInPeriod, baseCurrency,
   } = data;
 
   const { plan, canManageBilling } = useRole();
   const { formatMoney } = useCurrency();
-  const { formatDate, formatDateFull } = useDisplayTimezone();
+  const { formatDateFull } = useDisplayTimezone();
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -601,11 +581,12 @@ export function OverviewClient({ data }: { data: OverviewData }) {
           </p>
         </div>
         <OnboardingChecklist hasOrders={false} storesConnected={false} hasGoals={false} hasCogs={false} hasAds={false} hasCouriers={false} />
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           {[
             { step: "1", title: "Connect a Store",   desc: "Pull orders automatically from your connected store.", href: "/onboarding",       cta: "Connect now",   primary: true  },
             { step: "2", title: "Import via CSV",     desc: "Upload any order export file and start seeing profit data.",    href: "/dashboard/orders", cta: "Import CSV",    primary: false },
-            { step: "3", title: "Set Profit Goals",   desc: "Define monthly targets and track progress against them.",       href: "/dashboard/goals",  cta: "Set goals",     primary: false },
+            { step: "3", title: "Set Product Costs",  desc: "Tell us what your products cost you (COGS) so profit is real, not overstated.", href: "/dashboard/cogs-hub", cta: "Set costs", primary: false },
+            { step: "4", title: "Set Profit Goals",   desc: "Define monthly targets and track progress against them.",       href: "/dashboard/goals",  cta: "Set goals",     primary: false },
           ].map(({ step, title, desc, href, cta, primary }) => (
             <Link key={step} href={href}
               className={cn("group relative rounded-xl border p-4 sm:p-5 transition-all hover:shadow-md",
@@ -639,6 +620,26 @@ export function OverviewClient({ data }: { data: OverviewData }) {
       )}
       {syncPlanLimit && (
         <PlanLimitNotice info={syncPlanLimit} onDismiss={() => setSyncPlanLimit(null)} />
+      )}
+
+      {/* Missing-COGS trust banner: profit is overstated until costs exist */}
+      {hasOrders && cogsCoverage && cogsCoverage.missing > 0 && (
+        <div className="flex items-start gap-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-3 sm:px-4 py-3 text-sm">
+          <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
+          <p className="text-amber-800 dark:text-amber-300">
+            Product costs missing for {cogsCoverage.missing} of {cogsCoverage.total} products —
+            profit shown is overstated until costs are set.{" "}
+            <Link href="/dashboard/cogs-hub?missing=1" className="underline font-medium">
+              Set product costs
+            </Link>
+          </p>
+        </div>
+      )}
+      {stores.some((st) => st.syncStatus === "syncing") && (
+        <div role="status" className="flex items-center gap-2 rounded-lg bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 px-3 sm:px-4 py-3 text-sm text-blue-700 dark:text-blue-300">
+          <RefreshCw className="h-4 w-4 flex-shrink-0 animate-spin" />
+          Syncing your store — figures below will fill in as orders arrive. Zeros right now do not mean zero sales.
+        </div>
       )}
 
       {/* Onboarding checklist */}
@@ -708,6 +709,7 @@ export function OverviewClient({ data }: { data: OverviewData }) {
       <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatCard
           label="Net Profit"
+          sublabel="What you keep after all costs"
           value={formatMoney(current.netProfit, baseCurrency)}
           change={changes.profit}
           changeLabel="vs prior period"
@@ -716,6 +718,7 @@ export function OverviewClient({ data }: { data: OverviewData }) {
         />
         <StatCard
           label="Revenue"
+          sublabel="Money from sales, before costs"
           value={formatMoney(current.totalRevenue, baseCurrency)}
           change={changes.revenue}
           changeLabel="vs prior period"
@@ -723,6 +726,7 @@ export function OverviewClient({ data }: { data: OverviewData }) {
         />
         <StatCard
           label="Net Margin"
+          sublabel="Share of revenue you keep"
           value={formatPercent(current.netMargin)}
           change={changes.margin}
           changeLabel="pp vs prior"
@@ -730,6 +734,7 @@ export function OverviewClient({ data }: { data: OverviewData }) {
         />
         <StatCard
           label="Total Orders"
+          sublabel="Orders in this period"
           value={totalOrdersInPeriod.toLocaleString()}
           change={changes.orders}
           changeLabel="vs prior period"
@@ -739,14 +744,14 @@ export function OverviewClient({ data }: { data: OverviewData }) {
 
       {/* ── Secondary KPI row (8 mini cards) ── */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3">
-        <MiniCard label="Gross Margin"    value={formatPercent(current.grossMargin)}          change={undefined} />
-        <MiniCard label="Avg Order Value" value={formatMoney(current.avgOrderValue, baseCurrency)} change={changes.aov} />
-        <MiniCard label="Avg Net Profit"  value={formatMoney(current.avgNetProfit, baseCurrency)} />
-        <MiniCard label="Total Ad Spend"  value={formatMoney(current.totalAdSpend, baseCurrency)} change={changes.adSpend} />
-        <MiniCard label="Gross Profit"    value={formatMoney(current.grossProfit, baseCurrency)} />
-        <MiniCard label="Total COGS"      value={formatMoney(current.totalCogs, baseCurrency)}    change={changes.cogs} />
-        <MiniCard label="Total Refunds"   value={formatMoney(current.totalRefunds, baseCurrency)} change={changes.refunds} danger={current.totalRefunds > 0} />
-        <MiniCard label="ROAS"
+        <MiniCard label="Gross Margin" sublabel="After product costs only"    value={formatPercent(current.grossMargin)}          change={undefined} />
+        <MiniCard label="Avg Order Value" sublabel="Average sale size" value={formatMoney(current.avgOrderValue, baseCurrency)} change={changes.aov} />
+        <MiniCard label="Avg Net Profit" sublabel="Profit per order"  value={formatMoney(current.avgNetProfit, baseCurrency)} />
+        <MiniCard label="Total Ad Spend" sublabel="What ads cost you"  value={formatMoney(current.totalAdSpend, baseCurrency)} change={changes.adSpend} />
+        <MiniCard label="Gross Profit" sublabel="Revenue minus product costs"    value={formatMoney(current.grossProfit, baseCurrency)} />
+        <MiniCard label="Total COGS" sublabel="What your products cost you"      value={formatMoney(current.totalCogs, baseCurrency)}    change={changes.cogs} />
+        <MiniCard label="Total Refunds" sublabel="Money returned to customers"   value={formatMoney(current.totalRefunds, baseCurrency)} change={changes.refunds} danger={current.totalRefunds > 0} />
+        <MiniCard label="ROAS" sublabel="Revenue per 1 spent on ads"
           value={cb.roas > 0 ? `${cb.roas.toFixed(2)}×` : "—"}
           warning={cb.roas > 0 && cb.roas < 2}
         />
@@ -811,46 +816,7 @@ export function OverviewClient({ data }: { data: OverviewData }) {
                 <RefreshCw className="h-4 w-4 animate-spin" /> Updating…
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                {activeChart === "area" ? (
-                  <AreaChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="gRev"  x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%"   stopColor="#3b82f6" stopOpacity={0.18} />
-                        <stop offset="100%" stopColor="#3b82f6" stopOpacity={0} />
-                      </linearGradient>
-                      <linearGradient id="gProf" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%"   stopColor="#22c55e" stopOpacity={0.22} />
-                        <stop offset="100%" stopColor="#22c55e" stopOpacity={0} />
-                      </linearGradient>
-                      <linearGradient id="gAds"  x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%"   stopColor="#8b5cf6" stopOpacity={0.15} />
-                        <stop offset="100%" stopColor="#8b5cf6" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
-                    <XAxis dataKey="date" tickFormatter={formatDate} tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={28} />
-                    <YAxis tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }} tickFormatter={(v) => `${v >= 1000 ? `${(v/1000).toFixed(0)}k` : v}`} tickLine={false} axisLine={false} width={40} />
-                    <Tooltip content={<ChartTooltip baseCurrency={baseCurrency} />} />
-                    <Legend formatter={(v) => <span style={{ fontSize: 11, color: "var(--color-muted-foreground)" }}>{v === "revenue" ? "Revenue" : v === "profit" ? "Net Profit" : "Ad Spend"}</span>} />
-                    <Area type="monotone" dataKey="revenue" stroke="#3b82f6" strokeWidth={2} fill="url(#gRev)"  dot={false} />
-                    <Area type="monotone" dataKey="profit"  stroke="#22c55e" strokeWidth={2} fill="url(#gProf)" dot={false} />
-                    <Area type="monotone" dataKey="adSpend" stroke="#8b5cf6" strokeWidth={1.5} strokeDasharray="4 2" fill="url(#gAds)" dot={false} />
-                  </AreaChart>
-                ) : (
-                  <ComposedChart data={chartData} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
-                    <XAxis dataKey="date" tickFormatter={formatDate} tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={28} />
-                    <YAxis yAxisId="left"  tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }} tickFormatter={(v) => `${v >= 1000 ? `${(v/1000).toFixed(0)}k` : v}`} tickLine={false} axisLine={false} width={40} />
-                    <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }} tickLine={false} axisLine={false} width={28} />
-                    <Tooltip content={<ChartTooltip baseCurrency={baseCurrency} />} />
-                    <Legend formatter={(v) => <span style={{ fontSize: 11, color: "var(--color-muted-foreground)" }}>{v === "revenue" ? "Revenue" : v === "profit" ? "Net Profit" : "Orders"}</span>} />
-                    <Bar yAxisId="left"  dataKey="revenue" fill="#3b82f6" fillOpacity={0.8} radius={[3,3,0,0]} maxBarSize={24} />
-                    <Bar yAxisId="left"  dataKey="profit"  fill="#22c55e" fillOpacity={0.8} radius={[3,3,0,0]} maxBarSize={24} />
-                    <Line yAxisId="right" type="monotone" dataKey="orders" stroke="#f59e0b" strokeWidth={2} dot={false} />
-                  </ComposedChart>
-                )}
-              </ResponsiveContainer>
+              <PerformanceChart chartData={chartData} activeChart={activeChart} baseCurrency={baseCurrency} />
             )}
           </div>
         </CardContent>
@@ -881,6 +847,7 @@ export function OverviewClient({ data }: { data: OverviewData }) {
             <WaterfallRow label="COGS"               value={cb.cogs}             total={cb.grossRevenue} icon={Package}  color="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400"   baseCurrency={baseCurrency} isPositive={false} />
             <WaterfallRow label="Shipping Cost"      value={cb.shippingCost}     total={cb.grossRevenue} icon={Truck}    color="bg-amber-100 dark:bg-amber-950 text-amber-600 dark:text-amber-400"   baseCurrency={baseCurrency} isPositive={false} />
             <WaterfallRow label="Transaction Fees"   value={cb.transactionFees}  total={cb.grossRevenue} icon={CreditCard} color="bg-pink-100 dark:bg-pink-950 text-pink-600 dark:text-pink-400"    baseCurrency={baseCurrency} isPositive={false} />
+            <WaterfallRow label="Other Costs"      value={cb.otherCosts}       total={cb.grossRevenue} icon={CreditCard} color="bg-rose-100 dark:bg-rose-950 text-rose-600 dark:text-rose-400"       baseCurrency={baseCurrency} isPositive={false} />
             <WaterfallRow label="Ad Spend"           value={cb.adSpend}          total={cb.grossRevenue} icon={Megaphone} color="bg-purple-100 dark:bg-purple-950 text-purple-600 dark:text-purple-400" baseCurrency={baseCurrency} isPositive={false} />
             <div className="border-t border-[var(--color-border)] pt-2">
               <div className="flex items-center justify-between gap-2">
@@ -910,20 +877,7 @@ export function OverviewClient({ data }: { data: OverviewData }) {
             <CardContent className="pt-0">
               {pieData.length > 0 ? (
                 <>
-                  <ResponsiveContainer width="100%" height={160}>
-                    <PieChart>
-                      <Pie data={pieData} cx="50%" cy="50%" innerRadius={44} outerRadius={68}
-                        dataKey="value" paddingAngle={2} strokeWidth={0}>
-                        {pieData.map((entry, i) => (
-                          <Cell key={i} fill={entry.color} />
-                        ))}
-                      </Pie>
-                      <Tooltip
-                        formatter={(v: unknown, n: unknown) => [formatMoney(v as number, baseCurrency), n as string]}
-                        contentStyle={{ background: "var(--color-card)", border: "1px solid var(--color-border)", borderRadius: 8, fontSize: 11 }}
-                      />
-                    </PieChart>
-                  </ResponsiveContainer>
+                  <CostMixPie pieData={pieData} baseCurrency={baseCurrency} />
                   <div className="grid grid-cols-2 gap-x-4 gap-y-1 mt-1">
                     {pieData.map((d) => (
                       <div key={d.name} className="flex items-center gap-1.5 text-xs min-w-0">

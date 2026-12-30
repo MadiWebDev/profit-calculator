@@ -2,11 +2,16 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid,
-  Tooltip, Legend, ResponsiveContainer,
-} from "recharts";
-import { Download, TrendingUp, TrendingDown, FileText } from "lucide-react";
+import dynamic from "next/dynamic";
+import { ChartSkeleton } from "@/components/ChartSkeleton";
+
+// recharts loads after the statement paints, not in first-load JS.
+const MonthlyChart = dynamic(
+  () => import("./PnlCharts").then((m) => m.MonthlyChart),
+  { ssr: false, loading: () => <ChartSkeleton height={260} /> },
+);
+import { Download, TrendingUp, TrendingDown, FileText, AlertCircle } from "lucide-react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
@@ -138,11 +143,20 @@ export function PnlClient({
 
   const apply = () => startTransition(() => router.push(`/dashboard/pnl?from=${from}&to=${to}`));
 
-  const formatMonth = (m: string) =>
-    new Date(m + "-01").toLocaleDateString("en-US", { month: "short", year: "2-digit" });
-
   return (
     <div className="space-y-6">
+      {s.orderCount > 0 && s.cogs <= 0 && (
+        <div className="flex items-start gap-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-3 sm:px-4 py-3 text-sm">
+          <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
+          <p className="text-amber-800 dark:text-amber-300">
+            No product costs are set for these orders — profit shown is overstated
+            until costs are set.{" "}
+            <Link href="/dashboard/cogs-hub?missing=1" className="underline font-medium">
+              Set product costs
+            </Link>
+          </p>
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -302,23 +316,7 @@ export function PnlClient({
             <CardTitle className="text-base">Monthly Breakdown</CardTitle>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={260}>
-              <BarChart data={monthlyChart} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-                <XAxis dataKey="month" tickFormatter={formatMonth} tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }} />
-                <YAxis tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }} tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} />
-                <Tooltip
-                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                  formatter={((v: number, name: string) => [formatMoney(v, baseCurrency), name]) as any}
-                  contentStyle={{ background: "var(--color-card)", border: "1px solid var(--color-border)", borderRadius: 8, fontSize: 12 }}
-                />
-                <Legend formatter={(v) => <span style={{ fontSize: 12, color: "var(--color-muted-foreground)" }}>{v}</span>} />
-                <Bar dataKey="revenue"   name="Revenue"    fill="#3b82f6" radius={[3, 3, 0, 0]} />
-                <Bar dataKey="cogs"      name="COGS"       fill="#ef4444" radius={[3, 3, 0, 0]} />
-                <Bar dataKey="opex"      name="Op. Expenses" fill="#f97316" radius={[3, 3, 0, 0]} />
-                <Bar dataKey="netProfit" name="Net Profit" fill="#22c55e" radius={[3, 3, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            <MonthlyChart monthlyChart={monthlyChart} />
           </CardContent>
         </Card>
       )}
