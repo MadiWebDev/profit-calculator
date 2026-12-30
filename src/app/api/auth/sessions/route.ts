@@ -5,7 +5,7 @@ import { parseBody, toObjectId } from "@/lib/validation";
 import { connectDB } from "@/lib/db";
 import SessionDeviceModel from "@/models/SessionDevice";
 import UserModel from "@/models/User";
-import { recordSecurityEvent } from "@/lib/security-events";
+import { recordSecurityEvent, deviceFingerprint, truncateIp } from "@/lib/security-events";
 
 /** GET /api/auth/sessions — list this user's devices/sessions. */
 export async function GET(req: Request) {
@@ -15,10 +15,20 @@ export async function GET(req: Request) {
   await connectDB();
   const devices = await SessionDeviceModel.find({ userId: toObjectId(session.userId) })
     .sort({ lastSeenAt: -1 }).limit(50).lean();
+  // Best-effort "this device" marker: device records are keyed by a
+  // fingerprint of user-agent + truncated IP (recorded at 2FA verify),
+  // so recompute it for this request the same way trusted-check does.
+  // No match (e.g. IP changed, or no 2FA verify on this device) means
+  // no device is marked current — never guess.
+  const currentFingerprint = deviceFingerprint(
+    req.headers.get("user-agent"),
+    truncateIp(req.headers.get("x-forwarded-for")?.split(",")[0]?.trim()),
+  );
   return NextResponse.json({ devices: devices.map((d) => ({
     id: d._id.toString(), userAgent: d.userAgent, ipTruncated: d.ipTruncated,
     country: d.country, lastSeenAt: d.lastSeenAt, firstSeenAt: d.firstSeenAt,
     revokedAt: d.revokedAt, trustedUntil: d.trustedUntil,
+    current: !d.revokedAt && d.deviceFingerprint === currentFingerprint,
   })) });
 }
 
