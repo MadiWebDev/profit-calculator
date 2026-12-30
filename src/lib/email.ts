@@ -2,7 +2,28 @@ import { Resend } from "resend";
 import { logger } from "@/lib/logger";
 import { SUPPORT_EMAIL } from "@/lib/support";
 
-const FROM = process.env.EMAIL_FROM ?? "GetProfitCalc <onboarding@resend.dev>";
+export const DEFAULT_EMAIL_FROM = "GetProfitCalc <onboarding@resend.dev>";
+
+/**
+ * Sender address. The Resend sandbox default only delivers to the
+ * account owner — in production that silently breaks invites/receipts,
+ * so warn loudly (once per process) instead of failing quietly.
+ */
+let warnedDefaultFrom = false;
+export function emailFrom(env: Record<string, string | undefined> = process.env): string {
+  const from = env.EMAIL_FROM?.trim();
+  if (from) return from;
+  if (env.NODE_ENV === "production" && !warnedDefaultFrom) {
+    warnedDefaultFrom = true;
+    logger.error(
+      "[email] EMAIL_FROM is not set in production — falling back to the Resend sandbox sender, which cannot deliver to real customers. Set EMAIL_FROM to a verified domain sender."
+    );
+    console.error("[email] EMAIL_FROM missing in production: using sandbox sender onboarding@resend.dev — real customer email will NOT deliver.");
+  }
+  return DEFAULT_EMAIL_FROM;
+}
+
+const FROM = emailFrom();
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL;
 if (!SITE_URL) {

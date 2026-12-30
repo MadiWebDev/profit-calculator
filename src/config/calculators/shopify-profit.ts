@@ -46,7 +46,13 @@ const contributionMargin = v.sellingPrice - fixedCostPerUnit; // price minus cos
 const breakEvenUnits = contributionMargin > 0
   ? Math.ceil(totalAdBudget / contributionMargin)
   : 0;
-    const breakEvenPrice = v.productCost + v.shippingCost + fees + v.adSpendPerUnit;
+    // %-of-price fees scale with price: solve P - P*feeRate = fixed costs.
+    const feeRate = (v.shopifyFee + v.gatewayFee) / 100;
+    const breakEvenPrice =
+      feeRate < 1
+        ? (v.productCost + v.shippingCost + v.adSpendPerUnit + v.gatewayFixed) /
+          (1 - feeRate)
+        : 0;
     return { netProfitPerUnit, profitMargin, roi, totalRevenue, totalProfit, totalFees, breakEvenUnits, breakEvenPrice, productCost: v.productCost, shippingCost: v.shippingCost, adSpendPerUnit: v.adSpendPerUnit };
   },
   seoContent: {
@@ -66,7 +72,7 @@ const breakEvenUnits = contributionMargin > 0
     faqs: [
       { q: "What is a good profit margin for Shopify?", a: "A net margin of 15–30% is considered healthy for Shopify stores. Top-performing stores achieve 30–50%+ by focusing on high-margin products and keeping ad spend efficient. Anything below 10% is risky as a slight dip in conversions can push you into losses." },
       { q: "Does Shopify charge a transaction fee if I use Shopify Payments?", a: "No. If you use Shopify Payments as your payment processor, Shopify waives its transaction fee (0.5–2%). You still pay Shopify Payments' credit card rates (2.4–2.9% + $0.30 depending on your plan)." },
-      { q: "How do I calculate break-even on Shopify?", a: "Break-even price = Product Cost + Shipping + All Fees + Ad Spend Per Unit. Any selling price above this number generates profit. Use the break-even units field to see how many sales cover your fixed costs." },
+      { q: "How do I calculate break-even on Shopify?", a: "Break-even price = (Product Cost + Shipping + Ad Spend Per Unit + Gateway Fixed Fee) ÷ (1 − Shopify Fee % − Gateway Fee %), because the percentage fees grow with the price itself. Any selling price above this number generates profit. Use the break-even units field to see how many sales cover your fixed costs." },
       { q: "Should I include ad spend in my Shopify profit calculation?", a: "Absolutely. Ad spend is often the #1 overlooked cost. Divide your total monthly ad spend (Facebook, Google, TikTok) by units sold to get your ad cost per unit, then include it in this calculator for an accurate profit figure." },
       { q: "What's the difference between gross margin and net margin on Shopify?", a: "Gross margin only subtracts COGS (product cost) from revenue. Net margin subtracts all costs — shipping, fees, ad spend, and overheads. Net margin is your true profitability number." },
     ],

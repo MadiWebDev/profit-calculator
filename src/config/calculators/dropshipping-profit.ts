@@ -42,7 +42,14 @@ const roi = totalCostPerOrder > 0 ? (profitPerOrder / totalCostPerOrder) * 100 :
     const monthlyRevenue = v.sellingPrice * v.monthlyOrders;
     const monthlyProfit = profitPerOrder * v.monthlyOrders;
     const annualProfit = monthlyProfit * 12;
-    const breakEvenPrice = effectiveCost / (1 - v.refundRate / 100);
+    // Platform fee % and refund % both scale with price:
+    // solve P - P*(feeRate + refundRate) = fixed costs.
+    const priceRate = (v.platformFee + v.refundRate) / 100;
+    const breakEvenPrice =
+      priceRate < 1
+        ? (v.supplierCost + v.shippingCost + v.adSpendPerUnit + v.platformFixed) /
+          (1 - priceRate)
+        : 0;
     return {
       profitPerOrder, profitMargin, monthlyProfit, monthlyRevenue, roi,
       breakEvenPrice, annualProfit, effectiveCost,
@@ -61,7 +68,7 @@ const roi = totalCostPerOrder > 0 ? (profitPerOrder / totalCostPerOrder) * 100 :
       "Enter your **monthly order volume** to see monthly and annual profit projections.",
       "Set your **refund/return rate** to account for realistic losses from returns.",
     ],
-    formula: `Profit Per Order = Selling Price − Supplier Cost − Shipping − Ad Spend Per Unit − Platform Fees − (Selling Price × Refund Rate %)\n\nMonthly Profit = Profit Per Order × Monthly Orders\n\nBreak-Even Price = Total Cost Per Order ÷ (1 − Refund Rate %)`,
+    formula: `Profit Per Order = Selling Price − Supplier Cost − Shipping − Ad Spend Per Unit − Platform Fees − (Selling Price × Refund Rate %)\n\nMonthly Profit = Profit Per Order × Monthly Orders\n\nBreak-Even Price = (Supplier Cost + Shipping + Ad Spend + Fixed Fee) ÷ (1 − Platform Fee % − Refund Rate %)`,
     workedExample: `Selling price: $39.99. Supplier: $8. Shipping: $3.50. Ads per unit: $7. Platform fee: 2.9% + $0.30 = $1.46. Refund rate: 3%.\n\nTotal Cost = $8 + $3.50 + $7 + $1.46 = $19.96\nRefund cost = $39.99 × 3% = $1.20\nProfit Per Order = $39.99 − $19.96 − $1.20 = $18.83\nMargin = $18.83 ÷ $39.99 = 47.1%\nMonthly Profit (200 orders) = $18.83 × 200 = $3,766`,
     faqs: [
       { q: "Is dropshipping still profitable in 2025?", a: "Yes, dropshipping remains profitable for sellers who choose high-margin niches, invest in brand building, and manage ad costs tightly. The market is competitive, but businesses with 30%+ net margins and strong ad efficiency consistently succeed." },

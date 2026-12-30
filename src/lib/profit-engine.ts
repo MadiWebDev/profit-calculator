@@ -383,8 +383,23 @@ export function calcSimulator(input: SimulatorInput): SimulatorResult {
   const breakEvenUnits = marginContrib > 0
     ? Math.ceil((adSpendPerUnit * quantity) / marginContrib)
     : 0;
-  // Price that zeroes profit after expected refunds; denominator > 0 by clamp
-  const breakEvenPrice = effectiveCostPerUnit / (1 - refundRatePercent / 100);
+  // Price that zeroes profit: %-of-price fees and expected refunds both
+  // scale with price, so solve P - P*(feeRate + refundRate) = fixed costs.
+  // (Using effectiveCostPerUnit here would price fees/refunds at the
+  // current selling price and count the refund rate twice.)
+  const priceRate =
+    (toMoney(input.platformFeePercent) +
+      toMoney(input.transactionFeePercent) +
+      refundRatePercent) /
+    100;
+  const fixedCosts =
+    cogs +
+    shippingCost +
+    packagingCost +
+    adSpendPerUnit +
+    rtoCostPerUnit +
+    toMoney(input.transactionFeeFixed);
+  const breakEvenPrice = priceRate < 1 ? fixedCosts / (1 - priceRate) : 0;
 
   return {
     profitPerUnit: round(profitPerUnit),

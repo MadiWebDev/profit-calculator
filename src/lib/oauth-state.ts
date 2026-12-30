@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { randomBytes, createHmac } from "crypto";
+import { randomBytes, createHmac, timingSafeEqual } from "crypto";
 
 const SECRET = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || process.env.ENCRYPTION_KEY || "profitcalc-oauth-secret-fallback-key";
 
@@ -37,10 +37,21 @@ interface StateWithNonce {
   ts?: number;
 }
 
+function safeEqual(a: string, b: string): boolean {
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ba.length === bb.length && timingSafeEqual(ba, bb);
+}
+
 /**
- * Verify the `state` against HMAC signature and/or cookie.
- * Defends against CSRF and tampering while gracefully handling
- * browser cross-site cookie drops (Safari ITP, partitioned cookies, etc).
+ * Verify the `state`: HMAC signature AND the one-time nonce cookie are
+ * both required. The cookie is what binds the callback to the browser
+ * that started the flow (CSRF defence); the HMAC alone only proves we
+ * minted the state for *someone*, so accepting a missing/replayed
+ * cookie would let an attacker replay a captured state into their own
+ * session. The cookie is deleted on every verification attempt that
+ * finds it, making each nonce single-use. Unsigned/legacy state is
+ * rejected — every caller issues via issueOAuthNonce+encodeOAuthState.
  */
 export async function verifyOAuthState<T extends Record<string, unknown>>(
   cookieName: string,
@@ -51,40 +62,28 @@ export async function verifyOAuthState<T extends Record<string, unknown>>(
     const rawState = Buffer.from(state, "base64url").toString("utf8");
     const parsed = JSON.parse(rawState);
 
-    let decoded: (T & StateWithNonce) | null = null;
+    if (!parsed || typeof parsed.d !== "string" || typeof parsed.s !== "string") {
+      return null;
+    }
+    const expectedSig = createHmac("sha256", SECRET).update(parsed.d).digest("hex");
+    if (!safeEqual(expectedSig, parsed.s)) return null;
 
-    // Check if this is an HMAC-signed state payload { d: string, s: string }
-    if (parsed && typeof parsed.d === "string" && typeof parsed.s === "string") {
-      const expectedSig = createHmac("sha256", SECRET).update(parsed.d).digest("hex");
-      if (expectedSig === parsed.s) {
-        decoded = JSON.parse(parsed.d) as T & StateWithNonce;
-        // Verify expiry (15 minutes max)
-        if (decoded.ts && Date.now() - decoded.ts > 15 * 60 * 1000) {
-          return null;
-        }
-      } else {
-        return null;
-      }
-    } else if (parsed && typeof parsed === "object") {
-      // Legacy format without HMAC wrapper
-      decoded = parsed as T & StateWithNonce;
+    const decoded = JSON.parse(parsed.d) as T & StateWithNonce;
+    if (!decoded || typeof decoded.nonce !== "string" || !decoded.nonce) return null;
+    // Expiry (15 minutes max); a missing/future timestamp is not fresh.
+    if (
+      typeof decoded.ts !== "number" ||
+      Date.now() - decoded.ts > 15 * 60 * 1000 ||
+      decoded.ts > Date.now() + 60 * 1000
+    ) {
+      return null;
     }
 
-    if (!decoded) return null;
-
-    // Verify and clean up cookie if present
-    try {
-      const store = await cookies();
-      const cookieNonce = store.get(cookieName)?.value;
-      if (cookieNonce) {
-        store.delete(cookieName); // single-use cleanup
-        if (decoded.nonce && cookieNonce !== decoded.nonce) {
-          return null; // Cookie was present but didn't match nonce!
-        }
-      }
-    } catch {
-      // Cookies not accessible or cross-site dropped; HMAC verification is sufficient
-    }
+    const store = await cookies();
+    const cookieNonce = store.get(cookieName)?.value;
+    if (!cookieNonce) return null; // cookie required — no fallback
+    store.delete(cookieName); // single-use, even on mismatch
+    if (!safeEqual(cookieNonce, decoded.nonce)) return null;
 
     return decoded;
   } catch {

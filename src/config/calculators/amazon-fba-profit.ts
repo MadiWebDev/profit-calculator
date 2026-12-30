@@ -41,7 +41,13 @@ const config: CalculatorConfig = {
     const totalRevenue = v.sellingPrice * v.quantity;
     const totalProfit = netProfitPerUnit * v.quantity;
     const breakEvenRoas = v.ppcSpend > 0 ? totalCostPerUnit / v.ppcSpend : 0;
-    const breakEvenPrice = totalCostPerUnit;
+    // Referral fee is %-of-price: solve P - P*referralRate = fixed costs.
+    const referralRate = v.referralFee / 100;
+    const breakEvenPrice =
+      referralRate < 1
+        ? (v.productCost + v.fbaFee + v.storageFee + v.ppcSpend + v.otherCosts) /
+          (1 - referralRate)
+        : 0;
     return { netProfitPerUnit, netMargin, roi, totalRevenue, totalProfit, breakEvenRoas, amazonFees, breakEvenPrice, productCost: v.productCost, fbaFee: v.fbaFee, referralFeeAmt, ppcSpend: v.ppcSpend };
   },
   seoContent: {

@@ -62,6 +62,14 @@ describe("oauth-state CSRF nonce", () => {
     expect(await verifyOAuthState("shopify_oauth_nonce", state)).toBeNull();
   });
 
+  it("rejects unsigned/legacy state even with a matching cookie", async () => {
+    const nonce = await issueOAuthNonce("shopify_oauth_nonce");
+    const legacy = Buffer.from(
+      JSON.stringify({ teamId: "abc123", nonce })
+    ).toString("base64url");
+    expect(await verifyOAuthState("shopify_oauth_nonce", legacy)).toBeNull();
+  });
+
   it("issues unique nonces", async () => {
     const a = await issueOAuthNonce("n1");
     const b = await issueOAuthNonce("n2");

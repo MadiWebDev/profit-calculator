@@ -24,6 +24,7 @@
 import { Resend } from "resend";
 import { logger } from "@/lib/logger";
 import { whatsappTemplateBodyParameters } from "@/lib/campaigns";
+import { emailFrom } from "@/lib/email";
 
 /**
  * Per-recipient provider timeout (ms). Bounds one stalled provider
@@ -39,7 +40,7 @@ export function providerTimeoutSignal(): AbortSignal {
   return AbortSignal.timeout(PROVIDER_TIMEOUT_MS);
 }
 
-const FROM = process.env.EMAIL_FROM ?? "GetProfitCalc <onboarding@resend.dev>";
+const FROM = emailFrom();
 
 export interface CampaignSendResult {
   ok: boolean;

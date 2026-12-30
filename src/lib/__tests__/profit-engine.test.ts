@@ -212,6 +212,33 @@ describe("calcSimulator — golden", () => {
     expect(Number.isFinite(r.profitPerUnit)).toBe(true);
   });
 
+  it("break-even price solves %-of-price fees: costs 60, 2.9% + 0.30 -> 62.10", () => {
+    const input = {
+      sellingPrice: 100, cogs: 60, shippingCost: 0,
+      transactionFeePercent: 2.9, transactionFeeFixed: 0.3,
+      platformFeePercent: 0, adSpendPerUnit: 0,
+      quantity: 1, refundRatePercent: 0,
+    };
+    const r = calcSimulator(input);
+    expect(r.breakEvenPrice).toBe(62.1);
+    const atBreakEven = calcSimulator({ ...input, sellingPrice: r.breakEvenPrice });
+    expect(atBreakEven.profitPerUnit).toBeCloseTo(0, 2);
+  });
+
+  it("break-even price counts refund % once, with fee %", () => {
+    const input = {
+      sellingPrice: 100, cogs: 60, shippingCost: 0,
+      transactionFeePercent: 2.9, transactionFeeFixed: 0.3,
+      platformFeePercent: 0, adSpendPerUnit: 0,
+      quantity: 1, refundRatePercent: 10,
+    };
+    const r = calcSimulator(input);
+    // 60.30 / (1 - 0.029 - 0.10) = 69.23 (old formula double-counted refunds)
+    expect(r.breakEvenPrice).toBeCloseTo(69.23, 2);
+    const atBreakEven = calcSimulator({ ...input, sellingPrice: r.breakEvenPrice });
+    expect(atBreakEven.profitPerUnit).toBeCloseTo(0, 2);
+  });
+
   it("totalProfit = profitPerUnit × quantity", () => {
     const r = calcSimulator({
       sellingPrice: 40, cogs: 12, shippingCost: 4,
