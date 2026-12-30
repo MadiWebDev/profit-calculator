@@ -12,7 +12,7 @@ function AcceptInviteInner() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const token = searchParams.get("token");
-  const { status: authStatus } = useSession();
+  const { status: authStatus, update: updateSession } = useSession();
 
   const [inviteStatus, setInviteStatus] = useState<"loading" | "success" | "error" | "expired">("loading");
   const [teamName, setTeamName] = useState("");
@@ -38,12 +38,16 @@ function AcceptInviteInner() {
       body: JSON.stringify({ token }),
     })
       .then((r) => r.json())
-      .then((j) => {
+      .then(async (j) => {
         if (j.success) {
           setTeamName(j.teamName ?? "");
           setInviteStatus("success");
-          setTimeout(() => router.push("/dashboard"), 2500);
-        } else if (j.expired) {
+          // The JWT still points at the old (personal) workspace —
+          // refresh it from the DB so the dashboard opens the team
+          // just joined, then hard-navigate with the new cookie.
+          await updateSession().catch(() => undefined);
+          setTimeout(() => window.location.assign("/dashboard"), 1500);
+        } else if (j.code === "INVITE_EXPIRED") {
           setInviteStatus("expired");
         } else {
           setInviteStatus("error");
@@ -51,7 +55,7 @@ function AcceptInviteInner() {
         }
       })
       .catch(() => { setInviteStatus("error"); setError("Network error."); });
-  }, [token, router, authStatus]);
+  }, [token, router, authStatus, updateSession]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // Show spinner while session is loading to avoid flash. This return
@@ -106,7 +110,7 @@ function AcceptInviteInner() {
               </div>
               <h1 className="text-xl font-bold text-[var(--color-foreground)] mb-2">Invitation expired</h1>
               <p className="text-sm text-[var(--color-muted-foreground)] mb-6">
-                This invite link has expired (invites are valid for 48 hours). Ask your team to send a new invite.
+                This invite link has expired (invites are valid for 72 hours). Ask your team to send a new invite.
               </p>
               <Button asChild variant="outline" className="w-full">
                 <Link href="/">Back to Home</Link>

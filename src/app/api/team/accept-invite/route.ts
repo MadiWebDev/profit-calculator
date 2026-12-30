@@ -9,6 +9,7 @@ import { parseBody, fail, toObjectId } from "@/lib/validation";
 import { logAudit } from "@/lib/audit";
 import { logger, toLogError } from "@/lib/logger";
 import { assertCan, EntitlementError, entitlementResponse } from "@/lib/entitlements";
+import { assessWorkspaceForJoin, detachFromWorkspace } from "@/lib/team-join";
 import mongoose from "mongoose";
 
 const AcceptBodySchema = z
@@ -24,6 +25,12 @@ const AcceptBodySchema = z
  *
  * The invitee joins with the invited role. The user's platform role is
  * untouched (platform role ≠ team role).
+ *
+ * Registration creates a personal workspace, so an invitee who just
+ * registered already "belongs to a team". If that workspace is empty
+ * (no stores/orders/subscription/teammates) they switch to the
+ * inviting team; if it holds real data the accept is refused with a
+ * plain-language error instead of silently orphaning that data.
  */
 export async function POST(req: Request) {
   const parsed = await parseBody(req, AcceptBodySchema);
@@ -52,14 +59,14 @@ export async function POST(req: Request) {
     return fail("Invite expired — ask for a new one", 410, "INVITE_EXPIRED");
   }
 
-  // The invitee must be signed in (or have an account with the invited email)
+  // The invitee must be signed in. The accept page sends signed-out
+  // visitors to login/register with the invite link preserved as the
+  // callback, so they land back here authenticated. (Previously an
+  // unauthenticated request silently accepted as whichever account
+  // owned the invited email — possession of the link alone should
+  // never act as that account.)
   const session = await auth();
-  let userId = (session?.user as { id?: string } | undefined)?.id;
-
-  if (!userId && member.inviteEmail) {
-    const user = await UserModel.findOne({ email: member.inviteEmail }).select("_id").lean();
-    if (user) userId = user._id.toString();
-  }
+  const userId = (session?.user as { id?: string } | undefined)?.id;
 
   if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
     return NextResponse.json(
@@ -68,11 +75,22 @@ export async function POST(req: Request) {
     );
   }
 
-  // If the user is already on another team, they keep their existing team —
-  // invites only work for users without a team (documented assumption).
   const dbUser = await UserModel.findById(userId).select("teamId").lean();
-  if (dbUser?.teamId && dbUser.teamId.toString() !== team._id.toString()) {
-    return fail("This account already belongs to another workspace", 409, "ALREADY_ON_TEAM");
+  const currentTeamId = dbUser?.teamId?.toString();
+  let switchFromTeamId: string | null = null;
+  if (currentTeamId && currentTeamId !== team._id.toString()) {
+    const assessment = await assessWorkspaceForJoin(currentTeamId, userId);
+    if (!assessment.empty) {
+      return fail(
+        `You can't join ${team.name} with this account yet: your current workspace already has ${assessment.blockers.join(", ")}. ` +
+          "Joining would leave that behind, so nothing was changed. " +
+          "Ask the person who invited you to invite a different email address, " +
+          "or remove the data/subscription from your current workspace first, then open the invite link again.",
+        409,
+        "ALREADY_ON_TEAM"
+      );
+    }
+    switchFromTeamId = currentTeamId;
   }
 
   // Plan re-check at accept time: an invite issued on a paid plan must
@@ -106,6 +124,9 @@ export async function POST(req: Request) {
   team.members[memberIdx].inviteExpires = undefined;
   await team.save();
 
+  if (switchFromTeamId) {
+    await detachFromWorkspace(switchFromTeamId, userId);
+  }
   await UserModel.findByIdAndUpdate(userId, { teamId: team._id });
 
   try {

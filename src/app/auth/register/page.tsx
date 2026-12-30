@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, Suspense } from "react";
 import { signIn, getSession, getProviders } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Eye, EyeOff, CheckCircle, Mail, X } from "lucide-react";
 import { toast } from "sonner";
@@ -14,6 +14,7 @@ import {
   requestVerificationResend,
   fetchVerificationStatus,
 } from "@/lib/email-verification";
+import { sanitizeCallbackUrl } from "@/lib/post-login-redirect";
 
 const perks = [
   "7-day free trial — no credit card",
@@ -21,8 +22,17 @@ const perks = [
   "Starts at $3/month after trial",
 ];
 
-export default function RegisterPage() {
+function RegisterInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  // Invite-aware registration: an invite link arrives here via
+  // /auth/login?callbackUrl=/auth/accept-invite?token=… — preserve it
+  // through registration and email verification so the invitee lands
+  // back on the accept page instead of a fresh personal workspace.
+  const callbackUrl = sanitizeCallbackUrl(searchParams.get("callbackUrl"));
+  const isInviteCallback = callbackUrl?.startsWith("/auth/accept-invite") ?? false;
+  const loginHref = (params: string) =>
+    `/auth/login?${params}${callbackUrl ? `&callbackUrl=${encodeURIComponent(callbackUrl)}` : ""}`;
   const [showPass, setShowPass] = useState(false);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   useEffect(() => {
@@ -62,7 +72,7 @@ export default function RegisterPage() {
       if (cancelled || !verified) return;
       redirectingRef.current = true;
       setJustVerified(true);
-      redirectTimer = setTimeout(() => router.push("/auth/login?verified=1"), 1500);
+      redirectTimer = setTimeout(() => router.push(loginHref("verified=1")), 1500);
     };
     void check();
     const poll = setInterval(check, 5000);
@@ -74,7 +84,8 @@ export default function RegisterPage() {
       clearTimeout(stopAt);
       if (redirectTimer) clearTimeout(redirectTimer);
     };
-  }, [showVerifyModal, registeredEmail, router]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loginHref derives from callbackUrl
+  }, [showVerifyModal, registeredEmail, router, callbackUrl]);
 
   const nameRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -95,7 +106,7 @@ export default function RegisterPage() {
         if (res.status === 409) {
           toast.warning("Email already registered.", {
             id: tid,
-            action: { label: "Sign in", onClick: () => router.push("/auth/login") },
+            action: { label: "Sign in", onClick: () => router.push(loginHref("registered=1")) },
           });
         } else {
           toast.error(json.error ?? "Registration failed.", { id: tid });
@@ -122,15 +133,15 @@ export default function RegisterPage() {
         const freshSession = await getSession();
         if (!freshSession?.user) {
           toast.error("Account created, but sign-in didn't stick — please sign in.", { id: tid });
-          router.push("/auth/login?registered=1");
+          router.push(loginHref("registered=1"));
           return;
         }
         toast.success("Welcome to GetProfitCalc!", { id: tid });
         // Hard navigation so middleware/server see the new cookie at once.
-        window.location.assign("/onboarding");
+        window.location.assign(callbackUrl ?? "/onboarding");
       } else {
         toast.error("Account created — check your email to verify it, then sign in.", { id: tid });
-        router.push("/auth/login?registered=1");
+        router.push(loginHref("registered=1"));
       }
     } catch {
       toast.error("Something went wrong. Try again.", { id: tid });
@@ -208,7 +219,7 @@ export default function RegisterPage() {
                   </p>
 
                   <Link
-                    href="/auth/login?verified=1"
+                    href={loginHref("verified=1")}
                     className="inline-flex w-full items-center justify-center h-10 rounded-md bg-[var(--color-primary)] text-white text-sm font-medium hover:opacity-90 transition-opacity"
                   >
                     Sign In Now
@@ -236,7 +247,7 @@ export default function RegisterPage() {
 
                   {/* Primary CTA */}
                   <Link
-                    href="/auth/login"
+                    href={loginHref("registered=1")}
                     className="inline-flex w-full items-center justify-center h-10 rounded-md bg-[var(--color-primary)] text-white text-sm font-medium hover:opacity-90 transition-opacity"
                   >
                     Go to Sign In
@@ -277,8 +288,14 @@ export default function RegisterPage() {
             </span>
           
           </Link>
-          <h1 className="text-2xl font-bold text-[var(--color-foreground)] mt-6 mb-1">Start your free trial</h1>
-          <p className="text-sm text-[var(--color-muted-foreground)]">7 days free — no credit card required</p>
+          <h1 className="text-2xl font-bold text-[var(--color-foreground)] mt-6 mb-1">
+            {isInviteCallback ? "Create your account to join the team" : "Start your free trial"}
+          </h1>
+          <p className="text-sm text-[var(--color-muted-foreground)]">
+            {isInviteCallback
+              ? "Use the email address the invite was sent to — we'll take you straight back to accept it."
+              : "7 days free — no credit card required"}
+          </p>
         </div>
 
         {/* Perks */}
@@ -300,7 +317,7 @@ export default function RegisterPage() {
             <>
               <button
                 type="button"
-                onClick={() => void signIn("google", { callbackUrl: "/dashboard" })}
+                onClick={() => void signIn("google", { callbackUrl: callbackUrl ?? "/dashboard" })}
                 className="flex h-10 w-full items-center justify-center gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2 text-sm font-medium hover:bg-[var(--color-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
               >
                 Continue with Google
@@ -389,10 +406,18 @@ export default function RegisterPage() {
 
           <p className="mt-5 text-center text-sm text-[var(--color-muted-foreground)]">
             Already have an account?{" "}
-            <Link href="/auth/login" className="text-[var(--color-primary)] font-medium hover:underline">Sign in</Link>
+            <Link href={loginHref("registered=1")} className="text-[var(--color-primary)] font-medium hover:underline">Sign in</Link>
           </p>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense>
+      <RegisterInner />
+    </Suspense>
   );
 }

@@ -36,6 +36,10 @@ function LoginInner() {
       );
     }
   }, [status, session, router, explicitCallbackUrl, hasExplicitCallbackUrl]);
+  const isInviteCallback = explicitCallbackUrl?.startsWith("/auth/accept-invite") ?? false;
+  const registerHref = explicitCallbackUrl
+    ? `/auth/register?callbackUrl=${encodeURIComponent(explicitCallbackUrl)}`
+    : "/auth/register";
   const justRegistered = searchParams.get("registered") === "1";
   const justVerified = searchParams.get("verified") === "1";
 
@@ -154,7 +158,11 @@ function LoginInner() {
           
           </Link>
           <h1 className="text-2xl font-bold text-[var(--color-foreground)] mt-6 mb-1">Welcome back</h1>
-          <p className="text-sm text-[var(--color-muted-foreground)]">Sign in to your account</p>
+          <p className="text-sm text-[var(--color-muted-foreground)]">
+            {isInviteCallback
+              ? "Sign in to accept your team invitation — we'll take you straight back to it."
+              : "Sign in to your account"}
+          </p>
         </div>
 
         <div className="bg-[var(--color-card)] rounded-2xl border border-[var(--color-border)] p-8 shadow-sm">
@@ -266,7 +274,7 @@ function LoginInner() {
 
           <p className="mt-6 text-center text-sm text-[var(--color-muted-foreground)]">
             Don&apos;t have an account?{" "}
-            <Link href="/auth/register" className="text-[var(--color-primary)] font-medium hover:underline">
+            <Link href={registerHref} className="text-[var(--color-primary)] font-medium hover:underline">
               Start free trial
             </Link>
           </p>

@@ -105,12 +105,15 @@ export async function POST(req: Request) {
   }
   await team.save();
 
+  // The invite row exists either way, but a failed email must never be
+  // reported as "Invite sent" — surface it so the owner can resend.
+  let emailSent = true;
   try {
     const inviter = await UserModel.findById(toObjectId(session.userId)).select("name").lean();
     await sendTeamInviteEmail(email, inviter?.name ?? "Your teammate", team.name, rawToken);
   } catch (e) {
+    emailSent = false;
     logger.error("invite email failed", toLogError(e), { teamId: session.teamId });
-    // Invite still exists — the owner can resend from the team page.
   }
 
   try {
@@ -127,7 +130,19 @@ export async function POST(req: Request) {
     logger.warn("audit log failed (non-fatal)", {}, toLogError(e));
   }
 
-  return NextResponse.json({ success: true, email, role });
+  return NextResponse.json({
+    success: true,
+    email,
+    role,
+    emailSent,
+    ...(emailSent
+      ? {}
+      : {
+          warning:
+            "The invite was created, but the email could not be sent. " +
+            "Use Resend next to the pending invite to try again.",
+        }),
+  });
 }
 
 /**
