@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import Link from "next/link";
-import { Calculator, Users, LogOut, LayoutDashboard, FileText, Megaphone, Mail } from "lucide-react";
+import { Calculator, Users, LogOut, LayoutDashboard, FileText, Megaphone, Mail, BarChart3 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Metadata } from "next";
 
@@ -47,6 +47,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             { href: "/admin/campaigns", label: "Campaigns", icon: Megaphone },
             { href: "/admin/messages",  label: "Messages",  icon: Mail },
             { href: "/admin/blogs",     label: "Blogs",     icon: FileText },
+            { href: "/admin/funnel",    label: "Funnel",    icon: BarChart3 },
           ].map(({ href, label, icon: Icon }) => (
             <Link
               key={href}
