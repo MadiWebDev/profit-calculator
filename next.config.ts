@@ -114,30 +114,34 @@ const nextConfig: NextConfig = {
     formats: ["image/avif", "image/webp"],
   },
 
-  // Parity phase 0: old / renamed URLs keep working via redirects.
-  // Nothing here points at main — the live site is untouched.
+  // Old / renamed URLs keep working via permanent (308) redirects.
+  // These are genuine renames with stable destinations (all verified
+  // as real routes, no chains: no destination is another source), so
+  // they are permanent — the old temporary (307) form told search
+  // engines to keep the dead URL. No internal link points at any
+  // source URL (grepped 2026-12-30).
   async redirects() {
     return [
       // SEO Phase 1: the comparison page was renamed from
       // /compare/getprofitcalc — its stale canonical pointed at this
       // dead URL (GSC: Alternate page with proper canonical tag + 404).
       { source: "/compare/getprofitcalc", destination: "/compare/profitcalc-io", permanent: true },
-      { source: "/dashboard/true-profit", destination: "/dashboard/profit", permanent: false },
-      { source: "/dashboard/order-profitability", destination: "/dashboard/orders", permanent: false },
-      { source: "/dashboard/product-profitability", destination: "/dashboard/product-intel", permanent: false },
-      { source: "/dashboard/lifetime-value", destination: "/dashboard/ltv", permanent: false },
-      { source: "/dashboard/cod-cash-flow", destination: "/dashboard/profit", permanent: false },
-      { source: "/dashboard/expenses", destination: "/dashboard/monthly-expenses", permanent: false },
-      { source: "/dashboard/fees", destination: "/dashboard/other-fees", permanent: false },
-      { source: "/dashboard/advertising", destination: "/dashboard/ad-platforms", permanent: false },
-      { source: "/dashboard/ai-copilot", destination: "/dashboard/copilot", permanent: false },
-      { source: "/dashboard/mission", destination: "/dashboard/mission-control", permanent: false },
-      { source: "/dashboard/guide", destination: "/dashboard/report-guide", permanent: false },
-      { source: "/dashboard/settings/general", destination: "/dashboard/general", permanent: false },
-      { source: "/dashboard/settings/stores", destination: "/dashboard/stores", permanent: false },
-      { source: "/dashboard/settings/gateways", destination: "/dashboard/gateways", permanent: false },
-      { source: "/dashboard/settings/currency", destination: "/dashboard/currency", permanent: false },
-      { source: "/dashboard/settings/tax", destination: "/dashboard/tax", permanent: false },
+      { source: "/dashboard/true-profit", destination: "/dashboard/profit", permanent: true },
+      { source: "/dashboard/order-profitability", destination: "/dashboard/orders", permanent: true },
+      { source: "/dashboard/product-profitability", destination: "/dashboard/product-intel", permanent: true },
+      { source: "/dashboard/lifetime-value", destination: "/dashboard/ltv", permanent: true },
+      { source: "/dashboard/cod-cash-flow", destination: "/dashboard/profit", permanent: true },
+      { source: "/dashboard/expenses", destination: "/dashboard/monthly-expenses", permanent: true },
+      { source: "/dashboard/fees", destination: "/dashboard/other-fees", permanent: true },
+      { source: "/dashboard/advertising", destination: "/dashboard/ad-platforms", permanent: true },
+      { source: "/dashboard/ai-copilot", destination: "/dashboard/copilot", permanent: true },
+      { source: "/dashboard/mission", destination: "/dashboard/mission-control", permanent: true },
+      { source: "/dashboard/guide", destination: "/dashboard/report-guide", permanent: true },
+      { source: "/dashboard/settings/general", destination: "/dashboard/general", permanent: true },
+      { source: "/dashboard/settings/stores", destination: "/dashboard/stores", permanent: true },
+      { source: "/dashboard/settings/gateways", destination: "/dashboard/gateways", permanent: true },
+      { source: "/dashboard/settings/currency", destination: "/dashboard/currency", permanent: true },
+      { source: "/dashboard/settings/tax", destination: "/dashboard/tax", permanent: true },
     ];
   },
 
@@ -147,6 +151,18 @@ const nextConfig: NextConfig = {
         // Apply security headers to all routes
         source: "/(.*)",
         headers: securityHeaders,
+      },
+      {
+        // Private/app paths: X-Robots-Tag as a second layer under the
+        // layouts' noindex meta (and the only layer that can ride on a
+        // non-HTML response). /auth/* and /welcome stay crawlable in
+        // robots.txt so this noindex is actually seen — see robots.ts.
+        source: "/(dashboard|admin|auth|portal|shared)/:path*",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
+      {
+        source: "/(onboarding|welcome)",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
       },
       {
         // Billing webhook must stay public — no CSP needed, no framing risk

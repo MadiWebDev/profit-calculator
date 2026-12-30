@@ -1,5 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "www.getprofitcalc.com" }],
+      "destination": "https://getprofitcalc.com/:path*",
+      "permanent": true
+    }
+  ],
   "crons": [
     { "path": "/api/cron/sync-stores",       "schedule": "0 0 * * *" },
     { "path": "/api/cron/refresh-ad-spend",  "schedule": "0 1 * * *" },

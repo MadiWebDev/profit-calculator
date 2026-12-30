@@ -11,9 +11,9 @@ import { BLOG_POST_LINKS } from "@/lib/blog-posts";
  * every URL with `new Date()` at build time, so all 186 URLs shared one
  * timestamp that changed on every deploy and carried no signal.
  * When a page's content changes, update its date here (or the group
- * date it shares). Blog posts are DB-backed; their group date is the
- * last change to the blog pages — per-post dates from the post records
- * are a Phase 3 improvement.
+ * date it shares). Blog posts are DB-backed and carry their own
+ * updatedAt/publishedAt from the post records (see blogPages below);
+ * the blog hub date is the newest post's publish date.
  */
 const LASTMOD = {
   home: new Date("2026-11-11"),
@@ -22,17 +22,23 @@ const LASTMOD = {
   compare: new Date("2026-11-11"),
   calculatorsHub: new Date("2026-10-17"),
   calculator: new Date("2026-11-12"),
-  blog: new Date("2026-10-17"),
+  blog: new Date("2026-09-19"), // newest published post (live DB, 2026-12-30 check)
   about: new Date("2026-10-25"),
   help: new Date("2026-11-11"),
   contact: new Date("2026-11-11"),
   docs: new Date("2026-11-01"),
   legal: new Date("2026-11-11"),
+  dpa: new Date("2026-10-29"), // the DPA page's own "Last updated" date
   seo: new Date("2026-10-28"),
   locale: new Date("2026-10-28"),
 } as const;
 
-export default function sitemap(): MetadataRoute.Sitemap {
+// Regenerate at most hourly: blog posts come from the database, and a
+// new post should reach the sitemap without a redeploy — but crawlers
+// must not hit the DB on every sitemap fetch.
+export const revalidate = 3600;
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // The homepage and the 5 core topics exist in all 19 locales, so
   // their sitemap entries carry the same hreflang cluster the pages
   // declare (Phase 2B). No other URL has translations.
@@ -60,6 +66,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${BASE_URL}/terms-of-service`,              lastModified: LASTMOD.legal,      changeFrequency: "yearly",  priority: 0.3 },
     { url: `${BASE_URL}/refund-policy`,                 lastModified: LASTMOD.legal,      changeFrequency: "yearly",  priority: 0.3 },
     { url: `${BASE_URL}/data-deletion`,                 lastModified: LASTMOD.legal,      changeFrequency: "yearly",  priority: 0.2 },
+    // /dpa was the one public, indexable page missing from the sitemap
+    // (200 + self-canonical verified live 2026-12-30; also now linked
+    // from the footer so it is not an orphan).
+    { url: `${BASE_URL}/dpa`,                           lastModified: LASTMOD.dpa,        changeFrequency: "yearly",  priority: 0.2 },
   ];
 
   const calculatorPages: MetadataRoute.Sitemap = calculators.map((c) => ({
@@ -69,15 +79,36 @@ export default function sitemap(): MetadataRoute.Sitemap {
     priority: 0.85,
   }));
 
-  // Blog posts: the shared list (also linked from the homepage and
-  // the calculators hub), so a post can never be in the sitemap but
-  // unlinked from every page.
-  const blogPages: MetadataRoute.Sitemap = BLOG_POST_LINKS.map(({ slug }) => ({
-    url: `${BASE_URL}/blog/${slug}`,
-    lastModified: LASTMOD.blog,
-    changeFrequency: "monthly",
-    priority: 0.7,
-  }));
+  // Blog posts come from the database — the only source of truth for
+  // which posts exist. The old hardcoded list named 8 slugs that were
+  // never in the DB: all 8 sitemap URLs 404'd live (verified
+  // 2026-12-30, 178/186 sitemap URLs 200) while the 15 real published
+  // posts were absent. If the DB is unreachable the sitemap must
+  // still render, so fall back to the verified link list rather than
+  // 500ing the whole sitemap.
+  let blogPages: MetadataRoute.Sitemap;
+  try {
+    const { connectDB } = await import("@/lib/db");
+    const { default: Blog } = await import("@/models/Blog");
+    await connectDB();
+    const posts = await Blog.find({ status: "published" })
+      .select("slug publishedAt updatedAt")
+      .sort({ publishedAt: -1 })
+      .lean();
+    blogPages = posts.map((post) => ({
+      url: `${BASE_URL}/blog/${post.slug}`,
+      lastModified: post.updatedAt ?? post.publishedAt ?? LASTMOD.blog,
+      changeFrequency: "monthly" as const,
+      priority: 0.7,
+    }));
+  } catch {
+    blogPages = BLOG_POST_LINKS.map(({ slug }) => ({
+      url: `${BASE_URL}/blog/${slug}`,
+      lastModified: LASTMOD.blog,
+      changeFrequency: "monthly" as const,
+      priority: 0.7,
+    }));
+  }
 
   // SEO landing pages: 21 English pages mirroring the competitor sitemap.
   // The 5 core topics exist in all 19 locales, so their entries carry
