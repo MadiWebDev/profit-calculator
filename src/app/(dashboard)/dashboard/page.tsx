@@ -7,13 +7,18 @@ import ProfitGoalModel from "@/models/ProfitGoal";
 import ProductModel from "@/models/Product";
 import AdAccountModel from "@/models/AdAccount";
 import CourierModel from "@/models/Courier";
-import { calcPeriodSummary, type PeriodSummary } from "@/lib/profit-engine";
+import CogsRuleModel from "@/models/CogsRule";
+import { calcOrderProfit, calcPeriodSummary, type OrderCosts, type PeriodSummary } from "@/lib/profit-engine";
+import { extendedOtherCosts } from "@/lib/profit-extended";
+import OtherFeeRuleModel from "@/models/OtherFeeRule";
+import { computeOtherFees } from "@/lib/other-fees";
 import { getFxRates } from "@/lib/fx";
 import { getSyncedAdSpend } from "@/lib/ad-spend";
 import { logger } from "@/lib/logger";
 import { convertOrdersToBase, sumCosts } from "@/lib/report-currency";
 import { getTeamBaseCurrency } from "@/lib/reporting";
 import { OverviewClient } from "./OverviewClient";
+import { recordProductEvent } from "@/lib/product-events";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -51,32 +56,44 @@ async function getOverviewData(
   const priorTo   = new Date(from.getTime() - 1);
   const priorFrom = new Date(priorTo.getTime() - periodMs);
 
-  // Run all DB queries in parallel
+  // Run all DB queries in parallel. ONE current-period order query
+  // serves the headline metrics, the daily chart, the status split,
+  // the in-period count and the recent-orders list — the previous
+  // version fetched the same period three times (non-cancelled,
+  // all-status, recent-5) plus two countDocuments for numbers that
+  // are already in hand.
   const [
-    currentOrders,
-    lastOrders,
     chartOrders,
-    recentOrders,
+    lastOrders,
     stores,
     totalOrderCount,
-    periodOrderCount,
     priorPeriodOrderCount,
     activeGoal,
     productsWithCogs,
+    totalProducts,
     activeAdAccounts,
     couriersOrShipments,
+    cogsRules,
+    teamBaseCurrency,
+    otherFeeRules,
   ] = await Promise.all([
 
-    // ── Current-period orders (non-cancelled only — for financial metrics) ──
+    // ── Current-period orders, ALL statuses. Money fields are
+    // converted per order in JS below — a Mongo $sum cannot convert
+    // currencies, so these series cannot come from $group aggregates
+    // (which summed mixed currencies 1:1). Non-cancelled subset =
+    // headline metrics; length = in-period count; top 5 by date =
+    // recent orders.
     OrderModel.find({
       teamId,
       orderDate: { $gte: from, $lte: toEOD },
-      status: { $ne: "cancelled" },
     })
       .select(
-        "grossRevenue discounts shippingRevenue shippingCost totalCogs " +
-        "transactionFees taxes refundAmount chargebackAmount adSpendAllocated " +
-        "netRevenue netProfit profitMargin currency"
+        "orderDate status grossRevenue discounts shippingRevenue shippingCost " +
+        "totalCogs transactionFees taxes refundAmount chargebackAmount " +
+        "adSpendAllocated otherCosts packagingCost codFee subscriptionShare " +
+        "rtoLoss expenseAllocation shippingCountry paymentMethod lineItems.tags currency " +
+        "orderNumber externalId netProfit profitMargin customerEmail"
       )
       .lean(),
 
@@ -91,32 +108,9 @@ async function getOverviewData(
       .select(
         "grossRevenue discounts shippingRevenue shippingCost totalCogs " +
         "transactionFees taxes refundAmount chargebackAmount adSpendAllocated " +
-        "netRevenue netProfit profitMargin currency"
+        "otherCosts packagingCost codFee subscriptionShare rtoLoss expenseAllocation " +
+        "orderDate status shippingCountry paymentMethod lineItems.tags currency"
       )
-      .lean(),
-
-    // ── Current-period orders, ALL statuses, for the daily chart + status
-    // split. Money fields are converted per order in JS below — a Mongo
-    // $sum cannot convert currencies, so these two series can no longer
-    // come from $group aggregates (which summed mixed currencies 1:1).
-    OrderModel.find({
-      teamId,
-      orderDate: { $gte: from, $lte: toEOD },
-    })
-      .select(
-        "orderDate status grossRevenue netRevenue netProfit " +
-        "adSpendAllocated totalCogs currency"
-      )
-      .lean(),
-
-    // ── 5 most recent orders ──────────────────────────────────────────────
-    OrderModel.find({
-      teamId,
-      orderDate: { $gte: from, $lte: toEOD },
-    })
-      .sort({ orderDate: -1 })
-      .limit(5)
-      .select("orderNumber externalId orderDate grossRevenue netProfit profitMargin status customerEmail currency")
       .lean(),
 
     // ── Connected stores ──────────────────────────────────────────────────
@@ -127,13 +121,9 @@ async function getOverviewData(
     // ── Total order count (ever, any status) — for hasOrders flag ────────
     OrderModel.countDocuments({ teamId }),
 
-    // ── In-period order count (ALL statuses) — for Orders KPI card ───────
-    OrderModel.countDocuments({
-      teamId,
-      orderDate: { $gte: from, $lte: toEOD },
-    }),
-
-    // ── Prior-period order count (ALL statuses) — for Orders % change ────
+    // ── Prior-period order count (ALL statuses) — for Orders % change.
+    // Kept as a count: lastOrders above is non-cancelled only, so the
+    // all-status prior count cannot be derived from it.
     OrderModel.countDocuments({
       teamId,
       orderDate: { $gte: priorFrom, $lte: priorTo },
@@ -149,10 +139,29 @@ async function getOverviewData(
       .catch(() => null),
 
     // ── Onboarding checklist signals (Phase 7) ──────────────────────────
-    ProductModel.countDocuments({ teamId, cogs: { $gt: 0 } }),
+    // Product has no `cogs` field — costs live in defaultCogs /
+    // variantCogs (and in CogsRule for hub-managed costs). The old
+    // `cogs: { $gt: 0 }` count matched nothing, so the checklist COGS
+    // item could never complete and coverage always read all-missing.
+    ProductModel.countDocuments({
+      teamId,
+      $or: [{ defaultCogs: { $gt: 0 } }, { "variantCogs.cogs": { $gt: 0 } }],
+    }),
+    ProductModel.countDocuments({ teamId }),
     AdAccountModel.countDocuments({ teamId, isActive: true }),
     CourierModel.countDocuments({ teamId }),
+    CogsRuleModel.countDocuments({ teamId, cogs: { $gt: 0 } }),
+
+    // Team base currency + other-fee rules have no dependency on the
+    // order queries — fetch them in the same round trip.
+    getTeamBaseCurrency(teamId),
+    OtherFeeRuleModel.find({ teamId, isActive: true }).lean(),
   ]);
+
+  const periodOrderCount = chartOrders.length;
+  const recentOrders = [...chartOrders]
+    .sort((a, b) => new Date(b.orderDate as Date).getTime() - new Date(a.orderDate as Date).getTime())
+    .slice(0, 5);
 
   // ── Base currency + per-order FX conversion ─────────────────────────────
   // Base = most common store currency. Every money figure below is first
@@ -165,7 +174,6 @@ async function getOverviewData(
   // would skew the base toward USD for teams that never sold in USD.
   // When no store has a currency, the team's own base currency decides,
   // not a hardcoded USD.
-  const teamBaseCurrency = await getTeamBaseCurrency(teamId);
   const baseCurrency = (() => {
     const counts = new Map<string, number>();
     for (const st of stores) {
@@ -195,11 +203,25 @@ async function getOverviewData(
   // synced spend never reached the dashboard. rates=null here means
   // "no FX available": the helper sums unconverted, matching this
   // page's existing fail-open convention for orders.
-  const syncedSpend = await getSyncedAdSpend(teamId, from, toEOD, baseCurrency, { rates: fxRates });
-  const priorSyncedSpend = await getSyncedAdSpend(teamId, priorFrom, priorTo, baseCurrency, { rates: fxRates });
+  const [syncedSpend, priorSyncedSpend] = await Promise.all([
+    getSyncedAdSpend(teamId, from, toEOD, baseCurrency, { rates: fxRates }),
+    getSyncedAdSpend(teamId, priorFrom, priorTo, baseCurrency, { rates: fxRates }),
+  ]);
 
-  const toCosts = (orders: typeof currentOrders) =>
-    convertOrdersToBase(
+  // ONE shared per-order breakdown (lib/profit-extended): extended
+  // costs (packaging/COD/subscription/RTO/expense) fold into otherCosts,
+  // and other-fee rules add on top — exactly as the Profit page API
+  // computes it. Headline, prior period and daily chart all derive from
+  // this, so Overview and Profit cannot disagree on the same orders.
+  const otherFeeRuleInputs = otherFeeRules.map((r) => ({
+    kind: r.kind, value: r.value, currency: r.currency,
+    country: r.country, productTag: r.productTag, paymentMethod: r.paymentMethod,
+    effectiveFrom: r.effectiveFrom, effectiveTo: r.effectiveTo,
+  }));
+
+  type MoneyOrder = (typeof chartOrders)[number] | (typeof lastOrders)[number];
+  const toCosts = (orders: MoneyOrder[]): OrderCosts[] => {
+    const converted = convertOrdersToBase(
       orders.map((o) => ({
         currency: (o as { currency?: string }).currency ?? baseCurrency,
         grossRevenue: o.grossRevenue,
@@ -212,69 +234,71 @@ async function getOverviewData(
         refundAmount: o.refundAmount,
         chargebackAmount: o.chargebackAmount,
         adSpendAllocated: o.adSpendAllocated,
+        otherCosts: extendedOtherCosts(o),
       })),
       baseCurrency,
       fxRates,
     );
+    if (otherFeeRuleInputs.length > 0) {
+      const { perOrder } = computeOtherFees(
+        otherFeeRuleInputs,
+        orders.map((o, i) => ({
+          grossRevenue: converted[i].grossRevenue,
+          shippingCountry: (o as { shippingCountry?: string }).shippingCountry,
+          paymentMethod: (o as { paymentMethod?: string }).paymentMethod,
+          orderDate: o.orderDate as Date,
+          status: (o as { status?: string }).status,
+          lineItems: ((o as { lineItems?: { tags?: string[] }[] }).lineItems ?? []).map(
+            (li) => ({ tags: li.tags ?? null }),
+          ),
+        })),
+        { baseCurrency, rates: fxRates },
+      );
+      converted.forEach((c, i) => {
+        c.otherCosts = (c.otherCosts ?? 0) + perOrder[i];
+      });
+    }
+    return converted;
+  };
 
-  const currentCosts = toCosts(currentOrders);
   const lastCosts = toCosts(lastOrders);
 
-  // Daily chart + status split from the converted chart orders. Money only
-  // from non-cancelled orders (as before); order counts include all statuses.
-  // netRevenue/netProfit per order are derived from the converted costs
-  // with the same formula as calcPeriodSummary, per order.
+  // Daily chart + status split from the SAME converted per-order costs
+  // as the headline (not stored netProfit, which predates extended
+  // costs/other-fee rules). Money only from non-cancelled orders;
+  // order counts include all statuses. Headline costs are the
+  // non-cancelled subset of the chart conversion — converted once.
+  const chartCosts = toCosts(chartOrders);
+  const currentCosts = chartCosts.filter((_, i) => chartOrders[i].status !== "cancelled");
   const dailyMap = new Map<string, { revenue: number; profit: number; orders: number; adSpend: number; cogs: number }>();
   const statusAgg = new Map<string, { count: number; revenue: number }>();
-  for (const o of chartOrders) {
+  chartOrders.forEach((o, i) => {
+    const costs = chartCosts[i];
     const key = isoDate(o.orderDate as Date);
     const entry = dailyMap.get(key) ?? { revenue: 0, profit: 0, orders: 0, adSpend: 0, cogs: 0 };
     entry.orders += 1;
     const st = statusAgg.get(o.status) ?? { count: 0, revenue: 0 };
     st.count += 1;
-    const [converted] = convertOrdersToBase(
-      [{
-        currency: (o as { currency?: string }).currency ?? baseCurrency,
-        grossRevenue: o.grossRevenue,
-        discounts: 0,
-        shippingRevenue: 0,
-        shippingCost: 0,
-        totalCogs: o.totalCogs,
-        transactionFees: 0,
-        taxes: 0,
-        refundAmount: 0,
-        chargebackAmount: 0,
-        adSpendAllocated: o.adSpendAllocated,
-      }],
-      baseCurrency,
-      fxRates,
-    );
-    st.revenue += converted.grossRevenue;
+    st.revenue += costs.grossRevenue;
     statusAgg.set(o.status, st);
     if (o.status !== "cancelled") {
-      // netRevenue/netProfit are stored in the order's own currency; convert
-      // them with the same rate as grossRevenue for this order.
-      const rate = (() => {
-        const from = ((o as { currency?: string }).currency ?? baseCurrency).toUpperCase();
-        if (!fxRates || from === baseCurrency) return 1;
-        const fromRate = fxRates[from];
-        const toRate = fxRates[baseCurrency];
-        return fromRate > 0 && toRate > 0 ? toRate / fromRate : 1;
-      })();
-      entry.revenue += (o.netRevenue ?? 0) * rate;
-      entry.profit += (o.netProfit ?? 0) * rate;
-      entry.adSpend += converted.adSpendAllocated;
-      entry.cogs += converted.totalCogs;
+      const profit = calcOrderProfit(costs);
+      entry.revenue += profit.netRevenue;
+      entry.profit += profit.netProfit;
+      entry.adSpend += costs.adSpendAllocated;
+      entry.cogs += costs.totalCogs;
     }
     dailyMap.set(key, entry);
-  }
+  });
 
-  // F5: add synced spend to the daily chart (byDay is keyed YYYY-MM-DD).
-  // Days with synced spend but no orders get an entry so the chart
-  // shows the spend instead of dropping it.
+  // F5: add synced spend to the daily chart (byDay is keyed YYYY-MM-DD)
+  // AND subtract it from that day's profit, matching the headline's
+  // withSyncedSpend. Days with synced spend but no orders get an entry
+  // so the chart shows the spend instead of dropping it.
   for (const [day, spend] of Object.entries(syncedSpend.byDay)) {
     const entry = dailyMap.get(day) ?? { revenue: 0, profit: 0, orders: 0, adSpend: 0, cogs: 0 };
     entry.adSpend += spend;
+    entry.profit -= spend;
     dailyMap.set(day, entry);
   }
 
@@ -340,7 +364,7 @@ async function getOverviewData(
   // (dictated formula). The two sources are disjoint by construction,
   // so there is no double-counting.
   const totalAdSpend = round2(cbSums.adSpendAllocated + syncedSpend.total);
-  const totalCosts = cbSums.totalCogs + cbSums.shippingCost + cbSums.transactionFees + totalAdSpend;
+  const totalCosts = cbSums.totalCogs + cbSums.shippingCost + cbSums.transactionFees + totalAdSpend + (cbSums.otherCosts ?? 0);
   const netRev     = grossRev - cbSums.refundAmount - cbSums.chargebackAmount;
 
   // ROAS: net revenue generated per $ of ad spend (synced + allocated)
@@ -411,6 +435,7 @@ async function getOverviewData(
       shippingCost:     round2(cbSums.shippingCost),
       shippingRevenue:  round2(cbSums.shippingRevenue),
       transactionFees:  round2(cbSums.transactionFees),
+      otherCosts:       round2(cbSums.otherCosts ?? 0),
       adSpend:          totalAdSpend,
       taxes:            round2(cbSums.taxes),
       netProfit:        round2(current.netProfit),
@@ -446,7 +471,11 @@ async function getOverviewData(
     baseCurrency,
     goalProgress,
     hasOrders: totalOrderCount > 0,
-    hasCogs: productsWithCogs > 0,
+    hasCogs: productsWithCogs > 0 || cogsRules > 0,
+    cogsCoverage: {
+      total: totalProducts,
+      missing: Math.max(0, totalProducts - productsWithCogs),
+    },
     hasAds: activeAdAccounts > 0,
     hasCouriers: couriersOrShipments > 0,
     dateRange: { from: isoDate(from), to: isoDate(to), label: dateLabel },
@@ -484,10 +513,20 @@ export default async function DashboardPage({
   let data = await getOverviewData(user.teamId, from, to, dateLabel);
 
   // If the selected range has zero orders but orders exist in the DB,
-  // automatically fall back to all-time so the user always sees their data.
+  // automatically widen the window so the user sees their data. The
+  // fallback is bounded to the last 2 years (labelled as such) — the
+  // old all-time re-run re-fetched every order ever, unbounded, on
+  // the most-visited page. Picking "All Time" explicitly still works.
   if (data.totalOrdersInPeriod === 0 && data.hasOrders) {
-    const allTimeFrom = new Date(2000, 0, 1);
-    data = await getOverviewData(user.teamId, allTimeFrom, now, "All Time");
+    const fallbackFrom = new Date(now.getTime() - 730 * 86_400_000);
+    data = await getOverviewData(user.teamId, fallbackFrom, now, "Last 2 Years");
+  }
+
+  // Funnel: first time a team with orders sees their profit figures.
+  // Idempotent + non-fatal; empty-state views do not count.
+  if (data.hasOrders) {
+    const uid = (session.user as { id?: string }).id;
+    await recordProductEvent(user.teamId, "first_profit_viewed", uid);
   }
 
   return <OverviewClient data={data} />;
