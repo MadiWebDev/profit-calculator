@@ -1,6 +1,7 @@
 // Programmatic SEO landing pages for GetProfitCalc (getprofitcalc.com).
 // Copy is written for GetProfitCalc's real features only: Shopify OAuth sync,
-// CSV import, order-level true profit, COGS, fees, shipping, refunds, ad
+// WooCommerce per-store API-key sync with order webhooks, CSV import,
+// order-level true profit, COGS, fees, shipping, refunds, ad
 // attribution (Meta/Google/TikTok via UTM), multi-store, currency and tax
 // settings, COD cash flow, and scheduled reports. No competitor prices or
 // features are asserted here: alternative pages compare on qualitative
@@ -717,5 +718,39 @@ export const SEO_PAGES: Record<string, SeoPage> = {
       FAQ_TRIAL,
     ],
     related: ["multi-store-profit-tracking", "shopify-profit-calculator", "shopify-net-profit-tracker", "use-cases"],
+  },
+  "woocommerce-profit-tracker": {
+    slug: "woocommerce-profit-tracker",
+    title: "WooCommerce Profit Tracker — Net Profit per Order",
+    description:
+      "GetProfitCalc is a WooCommerce profit tracker that syncs orders with your store's own API keys and shows net profit per order after COGS, discounts, refunds, fees, and ad spend. Free plan: 50 orders a month, 1 store.",
+    eyebrow: "WooCommerce profit tracker",
+    h1: "WooCommerce profit tracking, per order and after every cost",
+    intro:
+      "A WooCommerce profit tracker answers the question WooCommerce reports do not: what did you actually keep on each order? GetProfitCalc connects to your store with its own WooCommerce REST API keys, syncs your orders and product catalogue, and calculates net profit per order after product COGS, discounts, refunds, order fees, shipping, and ad spend — so a busy month and a profitable month stop looking the same.",
+    features: [
+      { title: "Connect with your store's own API keys", desc: "Create a Read/Write REST API key in WooCommerce → Settings → Advanced → REST API and paste it into GetProfitCalc. Keys are stored encrypted, your store must be on HTTPS, and there is no plugin to install on your WordPress site." },
+      { title: "Automatic sync plus order webhooks", desc: "The first sync backfills up to 365 days of orders, later syncs are incremental, and order.created / order.updated webhooks are registered automatically with a Read/Write key so changes arrive without waiting for the next scheduled sync." },
+      { title: "Net profit per order, tax handled honestly", desc: "Revenue is taken tax-exclusive (order total minus tax), with discounts, shipping charged, refunds, and WooCommerce fee lines reflected on each order. Tax you collected for the government is never counted as profit." },
+      { title: "COGS matched to your products", desc: "Your product catalogue syncs from WooCommerce (name, SKU, image), you set each product's cost once, and orders pick that COGS up by SKU or product — so margin per product is real, not estimated." },
+      { title: "Gateway fees never invented", desc: "WooCommerce core does not report Stripe or PayPal gateway fees, so GetProfitCalc does not guess them: fee lines on the order are deducted as-is, and you can model your gateway's percentage as an other-fee rule so it is deducted on every order." },
+      { title: "Multi-store, ad spend, and clear plan limits", desc: "Run more than one store and compare profit across them, with ad spend counted against profit on paid plans. Free covers 50 orders a month and 1 connected store; Starter is $3 a month for 100 orders and 2 stores; Growth is $18 a month for 1,000 orders and 5 stores; Pro is $29 a month with unlimited orders and stores." },
+    ],
+    steps: [
+      { title: "Create WooCommerce API keys", desc: "In WooCommerce → Settings → Advanced → REST API, add a Read/Write key. Read/Write is what lets GetProfitCalc register the order webhooks that keep profit current." },
+      { title: "Connect and add your real costs", desc: "Paste your store URL and keys into GetProfitCalc, then set product COGS, shipping costs, and any gateway-fee rule once. Historical orders beyond the backfill can be imported by CSV." },
+      { title: "See true profit per order", desc: "Every synced order shows revenue minus COGS, discounts, refunds, fees, shipping, and ad spend, with product and store totals built from those orders." },
+    ],
+    faqs: [
+      { q: "How does GetProfitCalc connect to WooCommerce?", a: "With per-store REST API keys you create in WooCommerce → Settings → Advanced → REST API. There is no WordPress plugin to install. Your store must use HTTPS, because the keys are sent with every API request, and the keys are stored encrypted." },
+      { q: "Do I need Read/Write keys, or is Read enough?", a: "Read keys can sync orders, but registering the order.created and order.updated webhooks needs Read/Write. With a Read-only key, scheduled and manual sync still work — you just lose near-real-time order updates. Read/Write is the recommended setup." },
+      { q: "How much order history syncs when I connect?", a: "The first sync backfills up to 365 days of orders, and later syncs fetch only what changed. Older history, or sales from another platform, can be imported by CSV on every plan." },
+      { q: "Are Stripe and PayPal fees deducted automatically?", a: "Not automatically, and GetProfitCalc will not pretend otherwise: WooCommerce core does not expose gateway fees, so only fee lines recorded on the order are deducted from sync. Add your gateway's rate as an other-fee rule and it is then deducted on every order." },
+      { q: "Does it sync product variations?", a: "The catalogue sync covers parent products (name, SKU, image); variations are not synced as separate products. Set COGS on the parent product, and orders match that cost by SKU or product. If your variations have very different costs, check the resulting margins before relying on them." },
+      { q: "What do the plans include for WooCommerce stores?", a: "Free: 50 orders a month, 1 connected store, no ad platform. Starter ($3 a month): 100 orders, 2 stores, 1 ad platform. Growth ($18 a month): 1,000 orders, 5 stores, 3 ad platforms, PDF reports. Pro ($29 a month): unlimited orders and stores. CSV import is included on every plan; see the pricing page for full details." },
+      { q: "Can I track a WooCommerce store alongside other stores?", a: "Yes. WooCommerce and Shopify both connect today, CSV import covers anything else, and multi-store views compare profit per store and combined. Other marketplace connections are Upcoming until their keys are deployed, and the connect screen labels them that way." },
+      FAQ_TRIAL,
+    ],
+    related: ["multi-store-profit-tracking", "shopify-profit-calculator", "shopify-profit-and-loss-report", "use-cases"],
   },
 };

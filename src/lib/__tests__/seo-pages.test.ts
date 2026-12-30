@@ -24,10 +24,11 @@ const EXPECTED_ENGLISH = [
   "multi-currency-profit-tracking",
   "vat-shopify-profit-tracking",
   "cod-profit-tracking-shopify",
+  "woocommerce-profit-tracker",
 ];
 
 describe("SEO landing pages (English)", () => {
-  it("covers all 21 sitemap slugs", () => {
+  it("covers all 22 sitemap slugs", () => {
     expect(Object.keys(SEO_PAGES).sort()).toEqual([...EXPECTED_ENGLISH].sort());
   });
 
@@ -68,6 +69,22 @@ describe("SEO landing pages (English)", () => {
       titles.add(page.title);
       descriptions.add(page.description);
     }
+  });
+
+  it("WooCommerce landing states the real connection model and its limits", () => {
+    const blob = JSON.stringify(SEO_PAGES["woocommerce-profit-tracker"]);
+    // Per-store API keys + webhooks (src/lib/woocommerce.ts), 365-day
+    // backfill (src/lib/sync/woocommerce.ts), honest fee/variation limits.
+    expect(blob).toContain("REST API");
+    expect(blob).toContain("Read/Write");
+    expect(blob).toContain("order.created");
+    expect(blob).toContain("365 days");
+    expect(blob).toContain("does not report Stripe or PayPal gateway fees");
+    expect(blob).toContain("variations are not synced");
+    // Real plan limits (src/lib/plans.ts), no OAuth claim for WooCommerce.
+    expect(blob).toContain("50 orders a month");
+    expect(blob).toContain("1,000 orders");
+    expect(blob).not.toContain("OAuth");
   });
 });
 

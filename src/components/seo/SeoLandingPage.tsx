@@ -41,20 +41,23 @@ function LandingJsonLd({ page, path }: { page: SeoPage; path: string }) {
 const CALCULATOR_FOR_LANDING: Record<string, { href: string; label: string }> = {
   "shopify-profit-calculator": { href: "/calculators/shopify-profit", label: "Free Shopify profit calculator" },
   "shopify-net-profit-tracker": { href: "/calculators/shopify-profit", label: "Free Shopify profit calculator" },
-  "shopify-cogs-tracker": { href: "/calculators/profit-margin", label: "Free profit margin calculator" },
+  "shopify-cogs-tracker": { href: "/calculators/profit-margin", label: "Free margin vs markup calculator" },
   "dropshipping-profit-tracker": { href: "/calculators/dropshipping-profit", label: "Free dropshipping profit calculator" },
   "shopify-ad-spend-profit-tracker": { href: "/calculators/meta-ads-roas", label: "Free Meta Ads ROAS calculator" },
-  "shopify-profit-analytics": { href: "/calculators/profit-margin", label: "Free profit margin calculator" },
+  "shopify-profit-analytics": { href: "/calculators/profit-margin", label: "Free margin vs markup calculator" },
   "shopify-profit-and-loss-report": { href: "/calculators/break-even-point", label: "Free break-even calculator" },
   "vat-shopify-profit-tracking": { href: "/calculators/tax-on-sale", label: "Free tax on sale calculator" },
   "cod-profit-tracking-shopify": { href: "/calculators/shopify-profit", label: "Free Shopify profit calculator" },
   "sellerboard-alternative": { href: "/calculators/amazon-fba-profit", label: "Free Amazon FBA profit calculator" },
   "best-shopify-profit-tracker": { href: "/calculators/shopify-profit", label: "Free Shopify profit calculator" },
   "shopify-profit-tracker-vs-spreadsheet": { href: "/calculators/shopify-profit", label: "Free Shopify profit calculator" },
+  "woocommerce-profit-tracker": { href: "/calculators/margin-vs-markup-calculator", label: "Free margin vs markup calculator" },
 };
 
 export default function SeoLandingPage({ page, path }: { page: SeoPage; path: string }) {
   const calculator = CALCULATOR_FOR_LANDING[page.slug];
+  // The WooCommerce landing must not inherit the Shopify connect copy.
+  const isWooCommerce = page.slug === "woocommerce-profit-tracker";
   const related = page.related
     .map((slug) => SEO_PAGES[slug])
     .filter((p): p is SeoPage => Boolean(p));
@@ -87,7 +90,9 @@ export default function SeoLandingPage({ page, path }: { page: SeoPage; path: st
             )}
           </div>
           <p className="mt-4 text-sm text-[var(--color-muted-foreground)]">
-            Connects to Shopify in minutes. CSV import for historical orders. No spreadsheet wrangling.
+            {isWooCommerce
+              ? "Connects with your WooCommerce API keys — no plugin to install. CSV import for older history. No spreadsheet wrangling."
+              : "Connects to Shopify in minutes. CSV import for historical orders. No spreadsheet wrangling."}
           </p>
         </div>
       </section>
@@ -174,7 +179,7 @@ export default function SeoLandingPage({ page, path }: { page: SeoPage; path: st
       <section className="mx-auto max-w-5xl px-4 sm:px-6 pb-16">
         <div className="rounded-2xl bg-[var(--color-accent)] p-8 text-center">
           <h2 className="text-2xl font-bold">Know your true profit, not just your revenue</h2>
-          <p className="mt-2 text-[var(--color-muted-foreground)]">Connect Shopify, and see order-level profit with every cost included.</p>
+          <p className="mt-2 text-[var(--color-muted-foreground)]">{isWooCommerce ? "Connect WooCommerce, and see order-level profit with every cost included." : "Connect Shopify, and see order-level profit with every cost included."}</p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <Button asChild size="lg">
               <Link href="/auth/register">Get started <ArrowRight className="ml-2 h-4 w-4" /></Link>
