@@ -868,71 +868,50 @@ export async function jobAnomalyScan(): Promise<CronJobResult> {
 }
 
 /**
- * COGS backfill — apply active CogsRules to orders missing cost data.
+ * COGS backfill — fill missing line COGS from merchant cost data.
  *
- * Matches orders with totalCogs == 0 against the team's COGS rules by
- * external product id (line-item level), filling cogs/totalCogs from the
- * rule. Limited to 5,000 orders per run; idempotent (skips orders that
- * already have COGS).
+ * Per store, the shared resolver (lib/cogs) applies landed-cost rules /
+ * variant COGS / defaultCogs with variant, store and currency awareness
+ * (foreign-currency costs convert via FX or are skipped, never applied
+ * 1:1), then line COGS, totalCogs and netProfit/margin recompute.
+ * Only zero/missing line COGS is filled; a COGS save backfills its own
+ * product promptly (backfillProductCogs), so this weekly job is the
+ * safety net for orders that arrived before any cost was set.
+ * Limited to 5,000 orders per store per run; idempotent.
  */
 export async function jobBackfillCogs(): Promise<CronJobResult> {
   await connectDB();
+  const { loadCogsResolver, backfillMissingCogsForStore } = await import("@/lib/cogs");
   const CogsRuleModel = (await import("@/models/CogsRule")).default;
+  const ProductModel = (await import("@/models/Product")).default;
 
-  const teams = await CogsRuleModel.distinct("teamId", { applyToNewOrders: true });
+  // Stores with any merchant cost data (rule or product default/variant).
+  const [ruleStores, productStores] = await Promise.all([
+    CogsRuleModel.distinct("storeId", { applyToNewOrders: true }),
+    ProductModel.distinct("storeId", {
+      $or: [{ defaultCogs: { $gt: 0 } }, { "variantCogs.cogs": { $gt: 0 } }],
+    }),
+  ]);
+  const storeIds = [...new Set([...ruleStores, ...productStores].map(String))];
+
   let ordersUpdated = 0;
-  let teamsProcessed = 0;
-
-  for (const teamId of teams) {
-    teamsProcessed++;
-    const rules = await CogsRuleModel.find({ teamId, applyToNewOrders: true }).lean();
-    const ruleByProduct = new Map<string, number>();
-    for (const r of rules) {
-      if (r.productId && !ruleByProduct.has(r.productId)) {
-        ruleByProduct.set(r.productId, r.cogs ?? 0);
-      }
-    }
-    if (ruleByProduct.size === 0) continue;
-
-    const orders = await OrderModel.find({
+  let storesProcessed = 0;
+  for (const storeId of storeIds) {
+    const store = await StoreModel.findById(storeId).select("teamId currency").lean();
+    if (!store?.teamId) continue;
+    storesProcessed++;
+    const teamId = String(store.teamId);
+    const resolver = await loadCogsResolver({
       teamId,
-      $or: [{ totalCogs: 0 }, { totalCogs: { $exists: false } }],
-    })
-      .select("lineItems totalCogs")
-      .limit(5000)
-      .lean();
-
-    const bulk = [];
-    for (const o of orders) {
-      const items = (o as { lineItems?: Array<{ productId?: string; quantity?: number; cogs?: number }> }).lineItems ?? [];
-      let total = 0;
-      let matched = false;
-      for (const li of items) {
-        const ruleCogs = li.productId ? ruleByProduct.get(li.productId) : undefined;
-        if (ruleCogs !== undefined && ruleCogs > 0) {
-          matched = true;
-          total += ruleCogs * (li.quantity ?? 1);
-        } else {
-          total += (li.cogs ?? 0) * (li.quantity ?? 1);
-        }
-      }
-      if (matched && total > 0) {
-        bulk.push({
-          updateOne: {
-            filter: { _id: o._id },
-            update: { $set: { totalCogs: Math.round(total * 100) / 100, cogsBackfilled: true } },
-          },
-        });
-      }
-    }
-    if (bulk.length > 0) {
-      const res = await OrderModel.bulkWrite(bulk, { ordered: false });
-      ordersUpdated += res.modifiedCount ?? 0;
-    }
+      storeId,
+      shopCurrency: store.currency ?? null,
+    });
+    const res = await backfillMissingCogsForStore({ teamId, storeId, resolver });
+    ordersUpdated += res.ordersUpdated;
   }
 
   return {
     status: "succeeded",
-    stats: { teamsProcessed, ordersUpdated },
+    stats: { storesProcessed, ordersUpdated },
   };
 }

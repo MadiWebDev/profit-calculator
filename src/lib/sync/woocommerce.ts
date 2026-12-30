@@ -180,6 +180,7 @@ export function mapWooOrder(
     const totalRevenue = money(li.total);
     return {
       productId,
+      variantId: li.variation_id ? String(li.variation_id) : undefined,
       sku,
       name: li.name ?? "Item",
       quantity,
