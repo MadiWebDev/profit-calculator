@@ -63,6 +63,17 @@ describe("OrderCapTracker — pure logic", () => {
     expect(tracker.remainingFor(JAN)).toBe(0);
   });
 
+  it("release frees a slot in that month only, floored at 0", () => {
+    const tracker = new OrderCapTracker(1, new Map([["2026-01", 1]]));
+    expect(tracker.tryConsume(JAN, false)).toBe(false);
+    tracker.release(JAN); // counted order cancelled / moved away
+    expect(tracker.tryConsume(JAN, false)).toBe(true);
+    tracker.release(FEB);
+    tracker.release(FEB);
+    expect(tracker.countFor(FEB)).toBe(0);
+    tracker.release(new Date("not a date")); // no throw
+  });
+
   it("seeded counts are copied, not mutated", () => {
     const seed = new Map([["2026-01", 1]]);
     const tracker = new OrderCapTracker(5, seed);

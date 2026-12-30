@@ -29,10 +29,11 @@
  *  - Only NEW, non-cancelled orders consume cap. Pass isExisting=true
  *    (or skip the tracker) for updates and for cancelled inserts —
  *    cancelled orders never count, so they are never blocked.
- *    Known residual: an order imported as cancelled and later flipped
- *    to a live status arrives as an existing-order update and is
- *    allowed; the cap governs import volume, and platform order
- *    statuses are not merchant-controlled in the sync paths.
+ *    Flips: merchant-controlled paths (CSV import, order PATCH) charge
+ *    the cap when a cancelled order flips to a live status or a counted
+ *    order moves month, and release() the old slot. Platform sync paths
+ *    treat existing orders as updates (statuses there are not
+ *    merchant-controlled).
  *  - A new order with an unparseable orderDate is refused (counted
  *    as skipped): it cannot be assigned to a month, and letting it
  *    through would be a cap bypass.
@@ -140,5 +141,17 @@ export class OrderCapTracker {
     this.counts.set(key, count + 1);
     this.acceptedCount += 1;
     return true;
+  }
+
+  /**
+   * Give back one slot in an orderDate month (a counted order was
+   * cancelled or moved to another month during this run). Floors at 0;
+   * never makes counts negative.
+   */
+  release(orderDate: Date): void {
+    if (!(orderDate instanceof Date) || Number.isNaN(orderDate.getTime())) return;
+    const { key } = monthWindow(orderDate);
+    const count = this.counts.get(key) ?? 0;
+    if (count > 0) this.counts.set(key, count - 1);
   }
 }

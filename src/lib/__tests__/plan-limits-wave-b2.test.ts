@@ -173,6 +173,7 @@ vi.mock("@/lib/sync/order-upsert", () => ({
 }));
 vi.mock("@/lib/sync/shopify", () => ({
   upsertShopifyOrder: (...a: unknown[]) => h.upsertShopifyOrder(...a),
+  applyShopifyRefund: async () => true,
   registerShopifyWebhooks: async () => undefined,
   syncShopifyStore: async () => undefined,
   mapShopifyStatus: (s: string) => (s === "voided" ? "cancelled" : "fulfilled"),
@@ -510,8 +511,12 @@ describe("CSV import partial", () => {
     };
     h.storeFindOne.mockResolvedValue(storeDoc);
     h.storeFindByIdAndUpdate.mockResolvedValue(storeDoc);
-    h.orderExists.mockImplementation(async (q: { externalId: string }) =>
-      q.externalId === "dupe" ? { _id: STORE_ID } : null
+    h.orderFindOne.mockImplementation((q: { externalId: string }) =>
+      leanChain(
+        q.externalId === "dupe"
+          ? { status: "fulfilled", orderDate: new Date("2026-01-12T00:00:00Z") }
+          : null
+      )
     );
     h.orderFindOneAndUpdate.mockResolvedValue({});
     const csv = [
@@ -537,6 +542,54 @@ describe("CSV import partial", () => {
     expect(json.message).toContain("monthly order limit");
     expect(storeDoc.isActive).toBe(true); // reactivated exempt
     expect(h.checkEntitlement).toHaveBeenCalledWith(TEAM_ID, "csv.import");
+  });
+
+  it("cancelled -> fulfilled re-import charges the cap (no bypass)", async () => {
+    // Jan already at cap (1/1) from another order. 'flip' exists as
+    // cancelled (never counted); re-importing it fulfilled must charge
+    // Jan and be plan-skipped, while a same-month update of an already
+    // counted order stays exempt.
+    h.orderAggregate.mockResolvedValue([{ _id: { year: 2026, month: 1 }, count: 1 }]);
+    h.checkEntitlement.mockResolvedValue(allowed(1));
+    const storeDoc = {
+      _id: new mongoose.Types.ObjectId(STORE_ID),
+      currency: "USD",
+      isActive: true,
+      save: vi.fn(async () => undefined),
+    };
+    h.storeFindOne.mockResolvedValue(storeDoc);
+    h.storeFindByIdAndUpdate.mockResolvedValue(storeDoc);
+    h.orderFindOne.mockImplementation((q: { externalId: string }) =>
+      leanChain(
+        q.externalId === "flip"
+          ? { status: "cancelled", orderDate: new Date("2026-01-05T00:00:00Z") }
+          : q.externalId === "counted"
+            ? { status: "fulfilled", orderDate: new Date("2026-01-06T00:00:00Z") }
+            : null
+      )
+    );
+    h.orderFindOneAndUpdate.mockResolvedValue({});
+    const csv = [
+      "order_id,order_date,gross_revenue,currency,status",
+      "flip,2026-01-05,10,USD,fulfilled",
+      "counted,2026-01-06,12,USD,fulfilled",
+    ].join("\n");
+    const form = new FormData();
+    form.set("file", new File([csv], "orders.csv", { type: "text/csv" }));
+    form.set("storeName", "CSV Import");
+    const { POST } = await import("@/app/api/orders/import/route");
+    const res = await POST(
+      new Request("http://x/orders/import", { method: "POST", body: form })
+    );
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.imported).toBe(1);
+    expect(json.planLimitSkipped).toBe(1);
+    // The flipped order was never upserted.
+    const upsertedIds = h.orderFindOneAndUpdate.mock.calls.map(
+      (c: unknown[]) => (c[0] as { externalId: string }).externalId
+    );
+    expect(upsertedIds).toEqual(["counted"]);
   });
 
   it("csv.import boolean gate blocks when feature off", async () => {
