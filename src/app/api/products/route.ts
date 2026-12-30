@@ -53,9 +53,12 @@ export async function GET(req: Request) {
       }) ?? emptyProductAggregate(p._id.toString(), p.name);
     return {
       id: p._id.toString(),
+      storeId: p.storeId?.toString(),
+      externalId: p.externalId,
       name: p.name,
       sku: p.sku,
       defaultCogs: p.defaultCogs,
+      variantCogs: p.variantCogs ?? [],
       currency: p.currency,
       imageUrl: p.imageUrl,
       totalRevenue: agg.totalRevenue,

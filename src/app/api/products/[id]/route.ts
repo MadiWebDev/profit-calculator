@@ -5,6 +5,8 @@ import { connectDB } from "@/lib/db";
 import ProductModel from "@/models/Product";
 import { logAudit } from "@/lib/audit";
 import mongoose from "mongoose";
+import { backfillProductCogs } from "@/lib/cogs";
+import { recordProductEvent } from "@/lib/product-events";
 
 // ── PATCH /api/products/[id] ──────────────────────────────────────────────────
 // Allows updating: name, sku, defaultCogs, imageUrl, currency, isActive
@@ -39,6 +41,27 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
   await product.save();
 
+  if (changes.includes("defaultCogs") && product.defaultCogs > 0) {
+    await recordProductEvent(user.teamId, "cogs_saved", user.id);
+  }
+
+  // Prompt backfill: a defaultCogs edit rewrites this product's orders
+  // now (line COGS + netProfit), not at the next weekly job. Manual
+  // products carry a placeholder storeId — match team-wide by SKU then.
+  let ordersUpdated = 0;
+  if (changes.includes("defaultCogs") && product.currency) {
+    const storeId = product.storeId?.toString();
+    const backfill = await backfillProductCogs({
+      teamId: user.teamId,
+      storeId: storeId && storeId !== "000000000000000000000000" ? storeId : null,
+      productId: product.externalId ?? null,
+      sku: product.sku ?? null,
+      cogs: product.defaultCogs,
+      currency: product.currency,
+    });
+    ordersUpdated = backfill.ordersUpdated;
+  }
+
   // Build a human-readable audit description
   const cogsChanged = changes.includes("defaultCogs");
   const description = cogsChanged
@@ -55,7 +78,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     metadata: { changes },
   });
 
-  return NextResponse.json({ success: true, product: { id, ...Object.fromEntries(changes.map((f) => [f, product.get(f)])) } });
+  return NextResponse.json({ success: true, ordersUpdated, product: { id, ...Object.fromEntries(changes.map((f) => [f, product.get(f)])) } });
 }
 
 // ── DELETE /api/products/[id] ─────────────────────────────────────────────────

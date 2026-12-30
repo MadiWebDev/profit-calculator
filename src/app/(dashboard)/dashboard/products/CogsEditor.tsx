@@ -34,6 +34,9 @@ interface CogsEditorProps {
   sku?: string;
   storeId: string;
   currentCogs: number;
+  /** Stored landed-cost breakdown; reopening must show it as saved,
+   *  not collapse the total into supplier cost. */
+  breakdown?: Partial<Omit<CogsFormValues, "note">>;
   history?: CogsHistoryItem[];
   currency?: string;
   onSaved?: (newCogs: number) => void;
@@ -50,7 +53,7 @@ const LANDED_FIELDS: { key: keyof CogsFormValues; label: string; help: string }[
 
 export function CogsEditor({
   productId, variantId, productName, variantTitle, sku, storeId,
-  currentCogs, history = [], currency: currencyProp, onSaved,
+  currentCogs, breakdown, history = [], currency: currencyProp, onSaved,
 }: CogsEditorProps) {
   // No silent USD default: when the caller passes no currency, the
   // COGS is typed in the currency the user is working in.
@@ -61,14 +64,19 @@ export function CogsEditor({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
-  const { register, handleSubmit, control } = useForm<CogsFormValues>({
+  const hasBreakdown =
+    breakdown &&
+    LANDED_FIELDS.some((f) => Number(breakdown[f.key as keyof typeof breakdown]) > 0);
+  const { register, handleSubmit, control, reset } = useForm<CogsFormValues>({
     defaultValues: {
-      supplierCost: currentCogs,
-      shippingToWarehouse: 0,
-      importDuties: 0,
-      packagingCost: 0,
-      prepCost: 0,
-      otherLandedCost: 0,
+      // Stored breakdown wins; only a legacy single-value COGS (no
+      // breakdown saved) starts as supplier cost.
+      supplierCost: hasBreakdown ? Number(breakdown.supplierCost) || 0 : currentCogs,
+      shippingToWarehouse: Number(breakdown?.shippingToWarehouse) || 0,
+      importDuties: Number(breakdown?.importDuties) || 0,
+      packagingCost: Number(breakdown?.packagingCost) || 0,
+      prepCost: Number(breakdown?.prepCost) || 0,
+      otherLandedCost: Number(breakdown?.otherLandedCost) || 0,
       note: "",
     },
   });
@@ -86,6 +94,7 @@ export function CogsEditor({
       });
       if (!res.ok) { const j = await res.json(); setError(j.error ?? "Save failed"); return; }
       const j = await res.json();
+      reset({ ...data, note: "" });
       setSuccess(true);
       setTimeout(() => setSuccess(false), 3000);
       onSaved?.(j.cogs);

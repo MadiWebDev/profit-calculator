@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, useEffect } from "react";
+import { Fragment, useState, useTransition, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
   Search, Edit2, Package, Check, X, Lock,
@@ -16,21 +16,41 @@ import { formatPercent, cn } from "@/lib/utils";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useRole } from "@/components/dashboard/RoleContext";
 import { useCurrency, getCurrencyDef } from "@/components/dashboard/CurrencyContext";
+import { CogsEditor } from "./CogsEditor";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface ProductRow {
   id: string;
+  storeId?: string;
+  externalId?: string;
   currency?: string;
   name: string;
   sku?: string;
   defaultCogs: number;
+  variantCogs?: { variantId: string; variantTitle?: string; cogs: number }[];
   totalRevenue: number;
   totalCogs: number;
   totalProfit: number;
   totalOrders: number;
   avgProfitMargin: number;
   imageUrl?: string;
+}
+
+interface CogsRuleRow {
+  storeId: string;
+  productId: string;
+  variantId?: string;
+  sku?: string;
+  cogs: number;
+  supplierCost?: number;
+  shippingToWarehouse?: number;
+  importDuties?: number;
+  packagingCost?: number;
+  prepCost?: number;
+  otherLandedCost?: number;
+  currency?: string;
+  history?: { cogs: number; effectiveFrom: string; note?: string }[];
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
@@ -288,6 +308,23 @@ export function ProductsClient({ products: initialProducts }: { products: Produc
   const [cogsVal, setCogsVal] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [landedId, setLandedId] = useState<string | null>(null);
+  const [cogsRules, setCogsRules] = useState<CogsRuleRow[]>([]);
+
+  const loadCogsRules = async () => {
+    try {
+      const res = await fetch("/api/cogs");
+      if (res.ok) {
+        const j = await res.json();
+        setCogsRules(j.rules ?? []);
+      }
+    } catch {
+      // Landed-cost editor falls back to defaultCogs without rules.
+    }
+  };
+  useEffect(() => {
+    void loadCogsRules();
+  }, []);
   const [deleteTarget, setDeleteTarget] = useState<ProductRow | null>(null);
 
   const canDelete = canWrite;
@@ -442,7 +479,8 @@ export function ProductsClient({ products: initialProducts }: { products: Produc
                   </tr>
                 )}
                 {filtered.map((p) => (
-                  <tr key={p.id} className="hover:bg-[var(--color-muted)]/40 transition-colors group">
+                  <Fragment key={p.id}>
+                  <tr className="hover:bg-[var(--color-muted)]/40 transition-colors group">
                     {/* Product name + image */}
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2.5">
@@ -510,6 +548,7 @@ export function ProductsClient({ products: initialProducts }: { products: Produc
                             </Button>
                           </div>
                         ) : (
+                          <>
                           <button
                             onClick={() => startEdit(p)}
                             className="flex items-center gap-1.5 text-[var(--color-foreground)] hover:text-[var(--color-primary)] group/cogs"
@@ -518,6 +557,15 @@ export function ProductsClient({ products: initialProducts }: { products: Produc
                             <span>{formatMoney(p.defaultCogs, p.currency ?? baseCurrency)}</span>
                             <Edit2 className="h-3 w-3 opacity-0 group-hover/cogs:opacity-60 transition-opacity" />
                           </button>
+                          {p.storeId && p.storeId !== "000000000000000000000000" && (
+                            <button
+                              onClick={() => setLandedId(landedId === p.id ? null : p.id)}
+                              className="block text-[11px] text-[var(--color-primary)] hover:underline mt-0.5"
+                            >
+                              {landedId === p.id ? "Hide landed cost" : "Landed cost breakdown"}
+                            </button>
+                          )}
+                          </>
                         )
                       ) : (
                         <span
@@ -569,6 +617,41 @@ export function ProductsClient({ products: initialProducts }: { products: Produc
                       </td>
                     )}
                   </tr>
+                  {landedId === p.id && p.storeId && (() => {
+                    const rule = cogsRules.find(
+                      (r) =>
+                        String(r.storeId) === p.storeId &&
+                        !r.variantId &&
+                        (r.productId === (p.externalId ?? p.id) ||
+                          (!!p.sku && r.sku === p.sku))
+                    );
+                    return (
+                      <tr>
+                        <td colSpan={canDelete ? 8 : 7} className="px-4 py-3 bg-[var(--color-muted)]/30">
+                          <CogsEditor
+                            productId={p.externalId ?? p.id}
+                            productName={p.name}
+                            sku={p.sku}
+                            storeId={p.storeId}
+                            currentCogs={rule?.cogs ?? p.defaultCogs}
+                            breakdown={rule}
+                            history={rule?.history}
+                            currency={rule?.currency ?? p.currency}
+                            onSaved={(newCogs) => {
+                              setProducts((prev) =>
+                                prev.map((x) => (x.id === p.id ? { ...x, defaultCogs: newCogs } : x))
+                              );
+                              void loadCogsRules();
+                            }}
+                          />
+                          <p className="text-[11px] text-[var(--color-muted-foreground)] mt-2">
+                            Saving updates this product&apos;s existing orders and profit right away.
+                          </p>
+                        </td>
+                      </tr>
+                    );
+                  })()}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

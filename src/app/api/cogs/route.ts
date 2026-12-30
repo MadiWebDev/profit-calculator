@@ -7,6 +7,8 @@ import CogsRuleModel from "@/models/CogsRule";
 import { logAudit } from "@/lib/audit";
 import { logger, toLogError } from "@/lib/logger";
 import { deriveMoneyCurrency } from "@/lib/money-currency-server";
+import { applyCogsRuleSave } from "@/lib/cogs";
+import { recordProductEvent } from "@/lib/product-events";
 
 const CogsQuerySchema = z
   .object({ storeId: objectIdString("storeId").optional() })
@@ -144,7 +146,27 @@ export async function POST(req: Request) {
       logger.warn("audit log failed (non-fatal)", {}, toLogError(e));
     }
 
-    return NextResponse.json({ id: rule._id.toString(), cogs }, { status: 201 });
+    // Mirror into Product costs + promptly backfill this product's
+    // orders (recomputing netProfit), instead of waiting for the
+    // weekly job.
+    const backfill = await applyCogsRuleSave({
+      teamId: session.teamId,
+      storeId: b.storeId,
+      productId: b.productId,
+      variantId: b.variantId,
+      variantTitle: b.variantTitle,
+      sku: b.sku,
+      cogs,
+      currency,
+    });
+
+    if (cogs > 0) {
+      await recordProductEvent(session.teamId, "cogs_saved", session.userId);
+    }
+    return NextResponse.json(
+      { id: rule._id.toString(), cogs, ordersUpdated: backfill.ordersUpdated, ordersSkippedCurrency: backfill.ordersSkippedCurrency },
+      { status: 201 }
+    );
   } catch (err) {
     logger.error("COGS upsert failed", toLogError(err), { teamId: session.teamId });
     return fail("Failed to save COGS rule", 500, "COGS_UPSERT_FAILED");
@@ -164,11 +186,25 @@ export async function PATCH(req: Request) {
     await connectDB();
     // Mongoose's bulkWrite typings reject $push+$each+$slice on typed models
     // (same workaround as src/app/api/v1/cogs/route.ts).
+    const existingRules = await CogsRuleModel.find({
+      _id: { $in: parsed.data.rules.map((r) => toObjectId(r.id)) },
+      teamId: toObjectId(session.teamId),
+    }).lean();
     const ops = parsed.data.rules.map(({ id, cogs, note }) => ({
       updateOne: {
         filter: { _id: toObjectId(id), teamId: toObjectId(session.teamId) },
         update: {
-          $set: { cogs },
+          // Bulk total overrides the breakdown: collapse into supplier
+          // cost so the landed-cost editor reopens summing to `cogs`.
+          $set: {
+            cogs,
+            supplierCost: cogs,
+            shippingToWarehouse: 0,
+            importDuties: 0,
+            packagingCost: 0,
+            prepCost: 0,
+            otherLandedCost: 0,
+          },
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           $push: { history: { $each: [{ cogs, effectiveFrom: new Date(), updatedBy: toObjectId(session.userId), note }], $slice: -50 } } as any,
         },
@@ -189,7 +225,27 @@ export async function PATCH(req: Request) {
       logger.warn("audit log failed (non-fatal)", {}, toLogError(e));
     }
 
-    return NextResponse.json({ updated: res.modifiedCount });
+    let ordersUpdated = 0;
+    for (const rule of existingRules) {
+      const next = parsed.data.rules.find((r) => r.id === rule._id.toString());
+      if (!next || !rule.currency) continue;
+      const backfill = await applyCogsRuleSave({
+        teamId: session.teamId,
+        storeId: rule.storeId.toString(),
+        productId: rule.productId,
+        variantId: rule.variantId,
+        variantTitle: rule.variantTitle,
+        sku: rule.sku,
+        cogs: next.cogs,
+        currency: rule.currency,
+      });
+      ordersUpdated += backfill.ordersUpdated;
+    }
+
+    if (parsed.data.rules.some((r) => r.cogs > 0)) {
+      await recordProductEvent(session.teamId, "cogs_saved", session.userId);
+    }
+    return NextResponse.json({ updated: res.modifiedCount, ordersUpdated });
   } catch (err) {
     logger.error("bulk COGS failed", toLogError(err), { teamId: session.teamId });
     return fail("Bulk update failed", 500, "COGS_BULK_FAILED");

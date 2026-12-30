@@ -17,6 +17,7 @@ import mongoose from "mongoose";
 import { logger } from "@/lib/logger";
 import { getIdempotentResponse, storeIdempotentResponse } from "@/lib/idempotency";
 import { deriveMoneyCurrency } from "@/lib/money-currency-server";
+import { applyCogsRuleSave } from "@/lib/cogs";
 
 // ─── Auth helper ────────────────────────────────────────────────────────────
 // API key → scope → subscription → plan entitlement (Pro feature).
@@ -212,11 +213,23 @@ export async function POST(req: NextRequest) {
       { upsert: true, new: true }
     );
 
+    const backfill = await applyCogsRuleSave({
+      teamId: session!.teamId,
+      storeId: storeId as string,
+      productId: productId as string,
+      variantId: (variantId as string | undefined) ?? null,
+      variantTitle: variantTitle as string | undefined,
+      sku: sku as string | undefined,
+      cogs,
+      currency: effectiveCurrency,
+    });
     const body = {
       id:   rule._id.toString(),
       cogs,
       productId,
       variantId: variantId ?? null,
+      ordersUpdated: backfill.ordersUpdated,
+      ordersSkippedCurrency: backfill.ordersSkippedCurrency,
     };
     if (idemKey) await storeIdempotentResponse(session!.teamId, idemKey, 201, body);
     return NextResponse.json(body, { status: 201 });
@@ -278,11 +291,23 @@ export async function PATCH(req: NextRequest) {
   await connectDB();
 
   try {
+    const existingRules = await CogsRuleModel.find({
+      _id: { $in: (rules as { id: string }[]).map((r) => new mongoose.Types.ObjectId(r.id)) },
+      teamId: teamOid,
+    }).lean();
     const ops = (rules as { id: string; cogs: number; note?: string }[]).map(({ id, cogs, note }) => ({
       updateOne: {
         filter: { _id: new mongoose.Types.ObjectId(id), teamId: teamOid },
         update: {
-          $set: { cogs },
+          $set: {
+            cogs,
+            supplierCost: cogs,
+            shippingToWarehouse: 0,
+            importDuties: 0,
+            packagingCost: 0,
+            prepCost: 0,
+            otherLandedCost: 0,
+          },
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           $push: { history: { $each: [{ cogs, effectiveFrom: new Date(), updatedBy, note }], $slice: -50 } } as any,
         },
@@ -291,10 +316,30 @@ export async function PATCH(req: NextRequest) {
 
     const result = await CogsRuleModel.bulkWrite(ops);
 
+    let ordersUpdated = 0;
+    for (const rule of existingRules) {
+      const next = (rules as { id: string; cogs: number }[]).find(
+        (r) => r.id === rule._id.toString(),
+      );
+      if (!next || !rule.currency) continue;
+      const backfill = await applyCogsRuleSave({
+        teamId: session!.teamId,
+        storeId: rule.storeId.toString(),
+        productId: rule.productId,
+        variantId: rule.variantId,
+        variantTitle: rule.variantTitle,
+        sku: rule.sku,
+        cogs: next.cogs,
+        currency: rule.currency,
+      });
+      ordersUpdated += backfill.ordersUpdated;
+    }
+
     return NextResponse.json({
       updated:   result.modifiedCount,
       matched:   result.matchedCount,
       unchanged: result.matchedCount - result.modifiedCount,
+      ordersUpdated,
     });
   } catch (e) {
     logger.error("[v1/cogs PATCH]", e);
