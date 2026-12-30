@@ -60,7 +60,16 @@ async function getPnlData(teamId: string, from: Date, to: Date) {
       teamId: teamOid,
       orderDate: { $gte: from, $lte: to },
       status: { $ne: "cancelled" },
-    }).lean(),
+    })
+      // Only the fields the statement + monthly chart read — orders
+      // carry line items, addresses and sync payloads this page
+      // never touches.
+      .select(
+        "currency grossRevenue discounts shippingRevenue shippingCost totalCogs " +
+        "transactionFees taxes refundAmount chargebackAmount adSpendAllocated " +
+        "otherCosts netProfit orderDate status shippingCountry paymentMethod lineItems.tags"
+      )
+      .lean(),
     AdSpendDailyModel.find({
       teamId: teamOid,
       date: { $gte: from, $lte: to },

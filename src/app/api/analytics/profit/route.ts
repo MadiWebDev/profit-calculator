@@ -109,9 +109,18 @@ export async function GET(req: Request) {
     baseFilter.storeId = toObjectId(storeId);
   }
 
+  // Only the fields metrics/daily/per-product read — full order docs
+  // carry addresses and sync payloads this route never touches.
+  const ORDER_FIELDS =
+    "currency orderDate status grossRevenue discounts shippingRevenue shippingCost " +
+    "totalCogs transactionFees taxes refundAmount chargebackAmount adSpendAllocated " +
+    "otherCosts packagingCost codFee subscriptionShare rtoLoss expenseAllocation " +
+    "codCollected codPending customerId customerEmail isFirstOrder shippingCountry " +
+    "paymentMethod lineItems.productId lineItems.name lineItems.price lineItems.cogs " +
+    "lineItems.quantity lineItems.tags";
   const [orders, prevOrders] = await Promise.all([
-    OrderModel.find({ ...baseFilter, orderDate: { $gte: fromDate, $lte: toDate } }).lean(),
-    OrderModel.find({ ...baseFilter, orderDate: { $gte: prevFrom, $lte: prevTo } }).lean(),
+    OrderModel.find({ ...baseFilter, orderDate: { $gte: fromDate, $lte: toDate } }).select(ORDER_FIELDS).lean(),
+    OrderModel.find({ ...baseFilter, orderDate: { $gte: prevFrom, $lte: prevTo } }).select(ORDER_FIELDS).lean(),
   ]);
 
   // Convert each order into the report base currency before any

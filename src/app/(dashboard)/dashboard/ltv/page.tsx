@@ -26,6 +26,7 @@ async function getLtvData(teamId: string) {
   if (!teamOid) {
     return {
       cohorts: [],
+      ordersCapped: false,
       trend: [],
       frequency: [],
       topCustomers: [],
@@ -51,14 +52,24 @@ async function getLtvData(teamId: string) {
   // currency BEFORE summing — the same rule P&L / product-intel / RFM
   // follow. Ad spend stays per-order adSpendAllocated only:
   // campaign-level synced spend cannot be attributed per customer.
-  const orders = await OrderModel.find({
+  // Guard: LTV is all-time by definition, but an unbounded fetch on a
+  // huge store would load every order into memory. Cap at the most
+  // recent 100k orders and say so in the UI when the cap bites —
+  // figures then cover that window, never silently pretend otherwise.
+  const LTV_ORDER_CAP = 100_000;
+  const cappedOrders = await OrderModel.find({
     teamId: teamOid,
     status: { $ne: "cancelled" },
     customerEmail: { $exists: true, $nin: [null, ""] },
   })
     .select("customerEmail orderDate currency netRevenue netProfit totalCogs adSpendAllocated")
-    .sort({ orderDate: 1 })
+    .sort({ orderDate: -1 })
+    .limit(LTV_ORDER_CAP + 1)
     .lean();
+  const ordersCapped = cappedOrders.length > LTV_ORDER_CAP;
+  const orders = (ordersCapped ? cappedOrders.slice(0, LTV_ORDER_CAP) : cappedOrders)
+    .slice()
+    .reverse();
   const base = await getReportBaseCurrency(teamId);
   const rates = await getReportRates(base);
   const { customers: customerData, trend: monthlyTrend, frequency: orderFrequency } =
@@ -180,6 +191,7 @@ async function getLtvData(teamId: string) {
 
   return {
     cohorts,
+    ordersCapped,
     topCustomers,
     trend,
     frequency,
