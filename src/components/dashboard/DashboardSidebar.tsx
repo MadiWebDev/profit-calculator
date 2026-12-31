@@ -8,7 +8,7 @@ import {
   LayoutDashboard, ShoppingCart, Package, Megaphone,
   Sliders, Target, FileText, Settings, LogOut, TrendingUp, AlertTriangle, Truck, Bell, ShieldAlert, PackageSearch,
   ChevronRight, Users, Zap, Key, ClipboardList,
-  Crown, Clock, Globe, ShieldCheck, BarChart3, Gauge, BookOpen, Droplets, Wallet, Coins, Receipt, Store, Landmark, Sparkles, Bookmark, CalendarClock, Ship, ChevronDown, Search, LifeBuoy, Mail,
+  Crown, Clock, Globe, ShieldCheck, BarChart3, Gauge, BookOpen, Droplets, Wallet, Coins, Receipt, Store, Landmark, Sparkles, Bookmark, CalendarClock, Ship, ChevronDown, Search, LifeBuoy, Mail, Star,
   PanelLeftClose, PanelLeftOpen,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -116,6 +116,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/dashboard/settings?tab=billing", label: "Billing", icon: Wallet, minTeamRole: "owner", keywords: ["plan", "subscription", "upgrade", "payment", "invoice"] },
       { href: "/dashboard/settings/audit-log", label: "Audit Log", icon: ClipboardList, minTeamRole: "admin", keywords: ["audit", "activity", "history"] },
       { href: "/dashboard/security", label: "Security", icon: ShieldCheck },
+      { href: "/dashboard/reviews", label: "Reviews", icon: Star, keywords: ["review", "rating", "testimonial", "feedback"] },
       { href: "/dashboard/settings/jobs", label: "Jobs", icon: Clock, minTeamRole: "admin", keywords: ["cron", "background jobs", "sync jobs"] },
       { href: "/dashboard/settings", label: "All Settings", icon: Settings },
     ],

@@ -23,6 +23,7 @@ import { getCachedPricePreview } from "@/lib/paddle-pricing";
 import { PricingClient } from "./PricingClient";
 import { buildMetadata, buildSoftwareApplicationJsonLd } from "@/lib/seo";
 import { JsonLd } from "@/components/seo/JsonLd";
+import { ReviewsSectionLazy } from "@/components/reviews/ReviewsSectionLazy";
 
 export const metadata = buildMetadata({
   title: "Pricing — Profit Tracking Plans from $3/month",
@@ -98,6 +99,9 @@ export default async function PricingPage() {
         paddleCustomerId={paddleCustomerId}
         initialPrices={initialPrices ?? undefined}
       />
+      {/* Real approved seller reviews; honest empty state until the
+          first one is approved. */}
+      <ReviewsSectionLazy />
     </>
   );
 }

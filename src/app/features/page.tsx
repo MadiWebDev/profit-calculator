@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { buildMetadata } from "@/lib/seo";
 import { planFeatureStrings, trialSentence } from "@/lib/plan-copy";
 import { STORE_PLATFORM_IDS, STORE_PLATFORMS } from "@/lib/store-platforms";
+import { ReviewsSectionLazy } from "@/components/reviews/ReviewsSectionLazy";
 
 // Platform count/names and plan-gated strings are generated, never
 // hand-written, so this page cannot drift from the enforced limits.
@@ -222,6 +223,10 @@ export default function FeaturesPage() {
           ))}
         </div>
       </section>
+
+      {/* Real approved seller reviews; honest empty state until the
+          first one is approved. */}
+      <ReviewsSectionLazy />
 
       {/* CTA */}
       <section className="py-16 bg-[var(--color-primary)]">

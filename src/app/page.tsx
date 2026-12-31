@@ -24,6 +24,14 @@ import {
   trialSentence,
 } from "@/lib/plan-copy";
 import { PLAN_DISPLAY } from "@/lib/plans";
+import { ReviewsSectionLazy } from "@/components/reviews/ReviewsSectionLazy";
+import { ReviewsSchema } from "@/components/reviews/ReviewsSchema";
+
+// ISR: the page is otherwise static; hourly regeneration lets the
+// reviews AggregateRating schema (ReviewsSchema, real approved
+// reviews only) appear/update without a redeploy. The visible
+// reviews section itself fetches live data client-side.
+export const revalidate = 3600;
 
 // Plan numbers/prices are generated, never hand-written here, so this
 // page cannot drift from the enforced limits. Live-vs-Upcoming platform
@@ -470,6 +478,12 @@ export default function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* ── REVIEWS ─────────────────────────────────────────────────────
+          Real approved seller reviews only; honest empty state until
+          the first one is approved. Schema mirrors the same data. */}
+      <ReviewsSchema />
+      <ReviewsSectionLazy />
 
       {/* ── CTA ───────────────────────────────────────────────────────── */}
       <section className="py-12 sm:py-16 bg-[var(--color-primary)]">
