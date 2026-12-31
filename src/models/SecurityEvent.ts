@@ -27,7 +27,9 @@ export type SecurityEventType =
   | "invite_accepted"
   | "member_removed"
   | "owner_transferred"
-  | "gdpr_request";
+  | "gdpr_request"
+  | "review_moderated"
+  | "review_deleted";
 
 export interface ISecurityEvent extends Document {
   teamId?: mongoose.Types.ObjectId;

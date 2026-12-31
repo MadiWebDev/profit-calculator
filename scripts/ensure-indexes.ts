@@ -65,6 +65,7 @@ import "../src/models/NotifyRule";
 import "../src/models/PlatformExpense";
 import "../src/models/SupportMessage";
 import "../src/models/ProductEvent";
+import "../src/models/Review";
 
 async function main() {
   const uri = process.env.MONGODB_URI;

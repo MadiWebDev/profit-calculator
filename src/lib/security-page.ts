@@ -34,6 +34,8 @@ export const SECURITY_EVENT_LABELS: Record<SecurityEventType, string> = {
   member_removed: "Team member removed",
   owner_transferred: "Workspace ownership transferred",
   gdpr_request: "Privacy (GDPR) request",
+  review_moderated: "Review moderated by an admin",
+  review_deleted: "Review deleted by an admin",
 };
 
 /** Label for any event type string; unknown types are prettified, never raw. */

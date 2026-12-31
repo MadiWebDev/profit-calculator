@@ -14,7 +14,7 @@ describe("securityEventLabel", () => {
       expect(label).not.toContain("_");
       expect(securityEventLabel(type)).toBe(label);
     }
-    expect(Object.keys(SECURITY_EVENT_LABELS)).toHaveLength(27);
+    expect(Object.keys(SECURITY_EVENT_LABELS)).toHaveLength(29);
   });
 
   it("prettifies unknown types instead of showing them raw", () => {
