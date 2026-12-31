@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/hooks/use-async-action";
 import { resolvePostLoginRedirect } from "@/lib/post-login-redirect";
+import { createOnceGuard, decideAfterTrustedSkip, twoFactorPendingCleared } from "@/lib/two-factor-flow";
 
 /**
  * 2FA login step (S1.1). Reached after a password login when the user
@@ -34,21 +35,51 @@ export default function TwoFactorVerifyPage() {
     }
   }, [status, router]);
 
+  // Trusted-device skip: ONE attempt per mount, never a trap.
+  // `update` changes identity on every session/loading change, so it
+  // must not be an effect dependency (that re-fired this check after
+  // every update() and looped verify <-> dashboard with the code
+  // form never rendering). Refs carry the latest update/destination.
+  const trustedGuard = useRef(createOnceGuard());
+  const updateRef = useRef(update);
+  updateRef.current = update;
+  const destinationRef = useRef(destination);
+  destinationRef.current = destination;
+  const pending = (session?.user as { twoFactorPending?: boolean } | undefined)?.twoFactorPending;
+
   useEffect(() => {
-    if (status === "loading") return;
+    if (status !== "authenticated") return;
+    if (!trustedGuard.current.tryAcquire()) return;
     (async () => {
       try {
-        const res = await fetch("/api/auth/2fa/trusted-check", { method: "POST" });
-        const j = await res.json();
-        if (j.trusted) {
-          await update({ user: { twoFactorPending: false } });
-          router.push(destination);
+        // Already verified (e.g. landed here with a cleared session):
+        // hard-navigate out instead of showing a pointless code form.
+        if (pending === false) {
+          window.location.assign(destinationRef.current);
           return;
+        }
+        const res = await fetch("/api/auth/2fa/trusted-check", {
+          method: "POST",
+          signal: AbortSignal.timeout(6000),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (j.trusted) {
+          const updated = await updateRef.current({ user: { twoFactorPending: false } });
+          if (decideAfterTrustedSkip({ trusted: true, updatedSession: updated }) === "navigate") {
+            // Hard navigation: re-request with the re-encoded cookie,
+            // no soft-navigation/router-cache race against the layout
+            // redirect (same pattern as the login page).
+            window.location.assign(destinationRef.current);
+            return;
+          }
+          // Update did not provably clear the flag — show the form.
         }
       } catch { /* fall through to code entry */ }
       setChecking(false);
     })();
-  }, [update, router, status, destination]);
+    // pending is read once at first authenticated render by design.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
 
   const verifyAction = useAsyncAction(async () => {
     setError(null);
@@ -62,8 +93,15 @@ export default function TwoFactorVerifyPage() {
         setError("Invalid code. Try again, or use a recovery code.");
         return;
       }
-      await update({ user: { twoFactorPending: false } });
-      router.push(destination);
+      const updated = await update({ user: { twoFactorPending: false } });
+      if (!twoFactorPendingCleared(updated)) {
+        // Code was accepted but the session flag did not clear
+        // (update() no-ops while the session is loading). Stay on
+        // the form with a clear message instead of bouncing.
+        setError("Code accepted, but your session did not update. Please enter a fresh code to try again.");
+        return;
+      }
+      window.location.assign(destination);
     } catch {
       setError("Could not reach the server. Try again.");
     }

@@ -9,10 +9,16 @@
  * Keyring: ENCRYPTION_KEYS_JSON = {"v1":"<64 hex>","v2":"<64 hex>"}.
  * Fallback: ENCRYPTION_KEY (legacy env) is treated as key "v1".
  * The CURRENT key id is ENCRYPTION_CURRENT_KEY_ID (default: highest
- * version in the keyring, or "v1"). Keys must be 32 bytes (64 hex chars).
+ * version in the keyring, or "v1"). ENCRYPTION_KEYS_JSON keys must be
+ * 32 bytes (64 hex chars). ENCRYPTION_KEY may be 64 hex chars (used
+ * as-is) or any long passphrase — a passphrase is derived into the
+ * 32-byte v1 key with SHA-256, matching the "32+ characters" guidance
+ * in .env.example / env.ts and the legacy passphrase behaviour in
+ * encryption.ts. (Before this, a passphrase was silently ignored and
+ * encryptV2 threw, which broke 2FA setup in production.)
  * Format: v2:<keyId>:<iv b64>:<tag b64>:<ciphertext b64>
  */
-import { createCipheriv, createDecipheriv, randomBytes } from "crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "crypto";
 
 export interface Keyring {
   current: string;
@@ -35,9 +41,13 @@ export function loadKeyring(env: NodeJS.ProcessEnv = process.env): Keyring {
   } catch {
     // fall through to legacy key
   }
-  if (Object.keys(keys).length === 0 && env.ENCRYPTION_KEY) {
-    const k = hexKey(env.ENCRYPTION_KEY);
-    if (k) keys.v1 = k;
+  if (Object.keys(keys).length === 0 && env.ENCRYPTION_KEY?.trim()) {
+    // 64 hex chars = raw 32-byte key; anything else is a passphrase,
+    // derived via SHA-256. Safe to add: under a passphrase encryptV2
+    // always threw, so no v2 ciphertext exists that this could break.
+    keys.v1 =
+      hexKey(env.ENCRYPTION_KEY) ??
+      createHash("sha256").update(env.ENCRYPTION_KEY.trim(), "utf8").digest();
   }
   const ids = Object.keys(keys).sort();
   const current = env.ENCRYPTION_CURRENT_KEY_ID && keys[env.ENCRYPTION_CURRENT_KEY_ID]

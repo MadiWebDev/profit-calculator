@@ -100,7 +100,19 @@ export const authConfig: NextAuthConfig = {
      * The Node.js runtime (auth.ts) extends this with DB-backed refresh
      * (teamId/teamRole backfill, password-change session invalidation).
      */
-    async jwt({ token, user }) {
+    async jwt({ token, user, trigger, session }) {
+      // Session update() from the 2FA verify/setup pages clears the
+      // pending flags after a verified code (or trusted device).
+      // Honoured in the BASE callback so every runtime that re-encodes
+      // the cookie (middleware included) agrees on the cleared state —
+      // previously only auth.ts honoured it, so a middleware/session
+      // response built from the base config could re-issue a cookie
+      // still carrying twoFactorPending and bounce the user back.
+      if (trigger === "update") {
+        const su = (session as { user?: { twoFactorPending?: boolean; twoFactorSetupRequired?: boolean } } | undefined)?.user;
+        if (su?.twoFactorPending === false) token.twoFactorPending = false;
+        if (su?.twoFactorSetupRequired === false) token.twoFactorSetupRequired = false;
+      }
       // On initial sign-in, copy all custom fields from the user object into the token
       if (user) {
         token.id       = user.id;

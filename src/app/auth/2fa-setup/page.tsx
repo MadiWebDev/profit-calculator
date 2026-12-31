@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/hooks/use-async-action";
 import { resolvePostLoginRedirect } from "@/lib/post-login-redirect";
+import { createOnceGuard, twoFactorSetupCleared } from "@/lib/two-factor-flow";
 
 /**
  * Team-enforced 2FA enrolment. Reached from the dashboard layout redirect
@@ -33,17 +34,31 @@ export default function TwoFactorSetupPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // ONE setup attempt per mount: `update` changes identity on every
+  // session/loading change, and depending on it re-POSTed setup —
+  // rotating the pending secret while the user typed a code from the
+  // previous one, and looping the already-enabled branch.
+  const setupGuard = useRef(createOnceGuard());
+  const updateRef = useRef(update);
+  updateRef.current = update;
+  const destinationRef = useRef(destination);
+  destinationRef.current = destination;
+
   useEffect(() => {
     if (status === "unauthenticated") router.push("/auth/login");
     if (status !== "authenticated") return;
+    if (!setupGuard.current.tryAcquire()) return;
     (async () => {
       try {
         const res = await fetch("/api/auth/2fa/setup", { method: "POST" });
         const j = await res.json();
         if (j.error === "Two-factor is already enabled") {
-          await update({ user: { twoFactorPending: false, twoFactorSetupRequired: false } });
-          router.push(destination);
-          return;
+          const updated = await updateRef.current({ user: { twoFactorPending: false, twoFactorSetupRequired: false } });
+          if (twoFactorSetupCleared(updated)) {
+            window.location.assign(destinationRef.current);
+            return;
+          }
+          throw new Error("Two-factor is already enabled, but your session did not update. Sign out and sign in again to enter your code.");
         }
         if (!res.ok) throw new Error(j.error ?? "Setup failed");
         setSecret(j.secret);
@@ -54,7 +69,7 @@ export default function TwoFactorSetupPage() {
         setLoading(false);
       }
     })();
-  }, [status, router, update, destination]);
+  }, [status, router]);
 
   const enableAction = useAsyncAction(async () => {
     setError(null);
@@ -80,8 +95,13 @@ export default function TwoFactorSetupPage() {
   };
 
   const finish = async () => {
-    await update({ user: { twoFactorPending: false, twoFactorSetupRequired: false } });
-    router.push(destination);
+    const updated = await update({ user: { twoFactorPending: false, twoFactorSetupRequired: false } });
+    if (!twoFactorSetupCleared(updated)) {
+      setError("Two-factor is enabled, but your session did not update. Sign out and sign in again to enter your code.");
+      setRecoveryCodes(null);
+      return;
+    }
+    window.location.assign(destination);
   };
 
   /* ── Loading states ── */

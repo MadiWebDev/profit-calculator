@@ -4,6 +4,7 @@ import { connectDB } from "@/lib/db";
 import UserModel from "@/models/User";
 import { generateTotpSecret, totpOtpauthUrl } from "@/lib/totp";
 import { encryptV2 } from "@/lib/encryption-v2";
+import { logger } from "@/lib/logger";
 
 /**
  * POST /api/auth/2fa/setup — start TOTP enrolment. Returns the otpauth URL
@@ -26,7 +27,18 @@ export async function POST() {
     return NextResponse.json({ error: "Two-factor is already enabled" }, { status: 400 });
   }
   const secret = generateTotpSecret();
-  user.twoFactorSecretEncrypted = encryptV2(secret);
-  await user.save();
+  try {
+    user.twoFactorSecretEncrypted = encryptV2(secret);
+    await user.save();
+  } catch (err) {
+    // Most likely ENCRYPTION_KEY missing entirely on the server. Log the
+    // real cause for the operator; keep the user-facing text plain and
+    // free of env var names.
+    logger.error("2fa setup failed", err, { userId });
+    return NextResponse.json(
+      { error: "Two-factor setup is not configured on the server yet. Please contact support." },
+      { status: 503 },
+    );
+  }
   return NextResponse.json({ otpauthUrl: totpOtpauthUrl(secret, user.email), secret });
 }
