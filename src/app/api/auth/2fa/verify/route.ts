@@ -9,6 +9,7 @@ import { decryptAny } from "@/lib/encryption-v2";
 import { recordSecurityEvent } from "@/lib/security-events";
 import { signTrustedDevice, signStepUp, type StepUpScope, STEP_UP_SCOPES } from "@/lib/trusted-device";
 import { deviceFingerprint, truncateIp } from "@/lib/security-events";
+import { signTwoFactorClearProof } from "@/lib/two-factor-clear-proof";
 
 const Schema = z.object({
   code: z.string().min(6).max(32),
@@ -19,8 +20,11 @@ const Schema = z.object({
 /**
  * POST /api/auth/2fa/verify — used by BOTH flows, so it uses auth()
  * directly (not requireAuth, which rejects twoFactorPending sessions):
- *  (a) login-time 2FA: clears the pending flag client-side via
- *      useSession().update({ user: { twoFactorPending: false } });
+ *  (a) login-time 2FA: returns a short-lived server-signed clear
+ *      proof (scope "pending"); the client passes it in
+ *      useSession().update({ user: { twoFactorPending: false,
+ *      twoFactorClearProof } }) and only then is the flag cleared.
+ *      A bare flag-clearing update without proof clears nothing.
  *  (b) step-up: returns a signed step-up token for the requested scope.
  * Accepts a TOTP code or a single-use recovery code (consumed on use).
  */
@@ -55,7 +59,16 @@ export async function POST(req: Request) {
   if (usedRecovery) {
     await recordSecurityEvent({ teamId: sessionTeamId, userId, type: "recovery_code_used" });
   }
-  const res: Record<string, unknown> = { ok: true, usedRecovery };
+  let clearProof: string;
+  try {
+    clearProof = await signTwoFactorClearProof(userId, "pending");
+  } catch {
+    // No AUTH_SECRET configured: fail rather than claim success the
+    // session can never honour (the code check itself passed, so a
+    // fresh code after the server is fixed will work).
+    return NextResponse.json({ error: "Two-factor is not configured on the server yet. Please contact support." }, { status: 503 });
+  }
+  const res: Record<string, unknown> = { ok: true, usedRecovery, clearProof };
   const ua = req.headers.get("user-agent");
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   const fp = deviceFingerprint(ua, truncateIp(ip));

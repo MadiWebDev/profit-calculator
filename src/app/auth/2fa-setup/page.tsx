@@ -18,7 +18,9 @@ import { createOnceGuard, twoFactorSetupCleared } from "@/lib/two-factor-flow";
  * requires 2FA for owners/admins and the member has none yet).
  *
  * Flow: setup → enter a code from the new secret → enable → recovery
- * codes shown ONCE → session flags cleared → dashboard. No QR code
+ * codes shown ONCE → session flags cleared with the server-signed
+ * clear proof from /enable (scope "setup"; a bare update clears
+ * nothing) → dashboard. No QR code
  * library is bundled, so enrolment uses manual secret entry: every
  * authenticator app accepts pasting the secret shown here.
  */
@@ -31,6 +33,7 @@ export default function TwoFactorSetupPage() {
   const [otpauthUrl, setOtpauthUrl] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [clearProof, setClearProof] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -43,6 +46,8 @@ export default function TwoFactorSetupPage() {
   updateRef.current = update;
   const destinationRef = useRef(destination);
   destinationRef.current = destination;
+  const flagsRef = useRef<{ twoFactorPending?: boolean; twoFactorSetupRequired?: boolean }>({});
+  flagsRef.current = (session?.user as { twoFactorPending?: boolean; twoFactorSetupRequired?: boolean } | undefined) ?? {};
 
   useEffect(() => {
     if (status === "unauthenticated") router.push("/auth/login");
@@ -53,12 +58,18 @@ export default function TwoFactorSetupPage() {
         const res = await fetch("/api/auth/2fa/setup", { method: "POST" });
         const j = await res.json();
         if (j.error === "Two-factor is already enabled") {
-          const updated = await updateRef.current({ user: { twoFactorPending: false, twoFactorSetupRequired: false } });
-          if (twoFactorSetupCleared(updated)) {
+          // No clear proof is (or may be) issued here: starting setup
+          // proves nothing, and minting one would let a password-only
+          // pending session clear both flags without a code. If this
+          // session has nothing pending, just go to the dashboard;
+          // otherwise the honest route is a fresh sign-in, where the
+          // flags are recomputed and the code step issues the proof.
+          const f = flagsRef.current;
+          if (!f.twoFactorPending && !f.twoFactorSetupRequired) {
             window.location.assign(destinationRef.current);
             return;
           }
-          throw new Error("Two-factor is already enabled, but your session did not update. Sign out and sign in again to enter your code.");
+          throw new Error("Two-factor is already enabled on your account. Sign out and sign in again to enter your code.");
         }
         if (!res.ok) throw new Error(j.error ?? "Setup failed");
         setSecret(j.secret);
@@ -84,6 +95,7 @@ export default function TwoFactorSetupPage() {
         setError(j.error ?? "Invalid code");
         return;
       }
+      setClearProof(typeof j.clearProof === "string" && j.clearProof ? j.clearProof : null);
       setRecoveryCodes(j.recoveryCodes ?? []);
     } catch {
       setError("Could not reach the server. Try again.");
@@ -95,10 +107,24 @@ export default function TwoFactorSetupPage() {
   };
 
   const finish = async () => {
-    const updated = await update({ user: { twoFactorPending: false, twoFactorSetupRequired: false } });
+    setError(null);
+    if (!clearProof) {
+      // Enabled, but no proof to clear with (e.g. proof expired while
+      // saving recovery codes is not possible — it is minted at
+      // enable — so this means an unexpected server response). Keep
+      // the recovery codes on screen; a fresh sign-in + code clears.
+      setError("Two-factor is enabled, but your session did not update. Save your recovery codes, then sign out and sign in again to enter your code.");
+      return;
+    }
+    const updated = await update({
+      user: { twoFactorPending: false, twoFactorSetupRequired: false, twoFactorClearProof: clearProof },
+    });
     if (!twoFactorSetupCleared(updated)) {
-      setError("Two-factor is enabled, but your session did not update. Sign out and sign in again to enter your code.");
-      setRecoveryCodes(null);
+      // Includes proof expiry (>5 min spent saving codes): keep the
+      // recovery codes on screen — they stay valid — and route via a
+      // fresh sign-in + code instead of re-enabling (which would
+      // regenerate and invalidate the codes just saved).
+      setError("Two-factor is enabled, but your session did not update. Save your recovery codes, then sign out and sign in again to enter your code.");
       return;
     }
     window.location.assign(destination);
@@ -179,6 +205,7 @@ export default function TwoFactorSetupPage() {
                 <div key={c}>{c}</div>
               ))}
             </div>
+            {error && <p className="text-sm text-red-500 mb-4">{error}</p>}
             <button
               onClick={finish}
               className="w-full h-10 rounded-md bg-[var(--color-primary)] text-white text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50 flex items-center justify-center gap-2"

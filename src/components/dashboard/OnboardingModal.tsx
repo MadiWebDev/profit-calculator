@@ -181,7 +181,8 @@ export function OnboardingModal() {
       // user would carry twoFactorPending: false into the payload,
       // which takes auth.ts's 2FA-update early return — it returns the
       // base token WITHOUT the backfill and freezes the stale values
-      // into the re-encoded cookie.
+      // into the re-encoded cookie. (It also could not clear the flag:
+      // clearing requires a server-issued twoFactorClearProof.)
       await updateSession({
         user: {
           name: name.trim(),

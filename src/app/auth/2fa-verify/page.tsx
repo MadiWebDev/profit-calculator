@@ -15,8 +15,10 @@ import { createOnceGuard, decideAfterTrustedSkip, twoFactorPendingCleared } from
 /**
  * 2FA login step (S1.1). Reached after a password login when the user
  * has 2FA enabled: the session carries twoFactorPending=true until this
- * page verifies a code (or a trusted-device cookie) and calls
- * session.update() to clear the flag. API routes reject pending sessions.
+ * page verifies a code (or a trusted-device cookie), receives the
+ * server-signed clear proof, and passes it in session.update() to
+ * clear the flag (a bare update clears nothing). API routes reject
+ * pending sessions.
  */
 export default function TwoFactorVerifyPage() {
   const { data: session, update, status } = useSession();
@@ -63,8 +65,10 @@ export default function TwoFactorVerifyPage() {
           signal: AbortSignal.timeout(6000),
         });
         const j = await res.json().catch(() => ({}));
-        if (j.trusted) {
-          const updated = await updateRef.current({ user: { twoFactorPending: false } });
+        if (j.trusted && typeof j.clearProof === "string" && j.clearProof) {
+          const updated = await updateRef.current({
+            user: { twoFactorPending: false, twoFactorClearProof: j.clearProof },
+          });
           if (decideAfterTrustedSkip({ trusted: true, updatedSession: updated }) === "navigate") {
             // Hard navigation: re-request with the re-encoded cookie,
             // no soft-navigation/router-cache race against the layout
@@ -73,6 +77,8 @@ export default function TwoFactorVerifyPage() {
             return;
           }
           // Update did not provably clear the flag — show the form.
+          // (Trusted but proof missing/expired lands here too: the
+          // code form is always the fallback, never a loop.)
         }
       } catch { /* fall through to code entry */ }
       setChecking(false);
@@ -89,11 +95,18 @@ export default function TwoFactorVerifyPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code, rememberDevice }),
       });
+      const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError("Invalid code. Try again, or use a recovery code.");
         return;
       }
-      const updated = await update({ user: { twoFactorPending: false } });
+      if (typeof j.clearProof !== "string" || !j.clearProof) {
+        setError("Code accepted, but your session did not update. Please enter a fresh code to try again.");
+        return;
+      }
+      const updated = await update({
+        user: { twoFactorPending: false, twoFactorClearProof: j.clearProof },
+      });
       if (!twoFactorPendingCleared(updated)) {
         // Code was accepted but the session flag did not clear
         // (update() no-ops while the session is loading). Stay on
