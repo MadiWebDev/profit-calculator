@@ -19,6 +19,17 @@ describe("isOwnerAdminEmail", () => {
     expect(isOwnerAdminEmail("owner@example.com.evil.com", ENV)).toBe(false);
   });
 
+  it("matches any entry in a comma-separated list, exact per entry", () => {
+    const list = { OWNER_EMAIL: "first@example.com, Second@Example.com ,third@example.com" };
+    expect(isOwnerAdminEmail("first@example.com", list)).toBe(true);
+    expect(isOwnerAdminEmail("second@example.com", list)).toBe(true);
+    expect(isOwnerAdminEmail("THIRD@EXAMPLE.COM", list)).toBe(true);
+    expect(isOwnerAdminEmail("fourth@example.com", list)).toBe(false);
+    expect(isOwnerAdminEmail("first@example.com,second@example.com", list)).toBe(false);
+    expect(isOwnerAdminEmail("first@example.com", { OWNER_EMAIL: ",,first@example.com,," })).toBe(true);
+    expect(isOwnerAdminEmail("first@example.com", { OWNER_EMAIL: "," })).toBe(false);
+  });
+
   it("denies when OWNER_EMAIL is unset or blank, and for blank candidates", () => {
     expect(isOwnerAdminEmail("owner@example.com", {})).toBe(false);
     expect(isOwnerAdminEmail("owner@example.com", { OWNER_EMAIL: "" })).toBe(false);

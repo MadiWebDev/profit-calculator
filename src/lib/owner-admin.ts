@@ -8,7 +8,8 @@
  * account:
  *
  *   - exact match after trim + lowercase (no wildcards, no domain
- *     matching, single email only);
+ *     matching; comma-separated list allowed for multiple operator
+ *     accounts, e.g. "a@example.com,b@example.com");
  *   - the DB user must have a verified email (emailVerified set) —
  *     an unverified account that merely registered the address gets
  *     nothing;
@@ -25,18 +26,22 @@ function normalizeEmail(email: string | null | undefined): string {
 }
 
 /**
- * True only when `email` exactly matches the configured OWNER_EMAIL.
+ * True only when `email` exactly matches one of the configured
+ * OWNER_EMAIL entries (comma-separated list; single email works too).
  * Unset/blank OWNER_EMAIL (or a blank candidate) always returns false.
+ * Empty list entries are ignored; matching stays exact per entry.
  */
 export function isOwnerAdminEmail(
   email: string | null | undefined,
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  const owner = normalizeEmail(env.OWNER_EMAIL);
-  if (!owner) return false;
   const candidate = normalizeEmail(email);
   if (!candidate) return false;
-  return candidate === owner;
+  return (env.OWNER_EMAIL ?? "")
+    .split(",")
+    .map(normalizeEmail)
+    .filter(Boolean)
+    .includes(candidate);
 }
 
 export interface AdminAccessInput {
