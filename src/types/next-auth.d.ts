@@ -16,6 +16,8 @@ declare module "next-auth" {
       teamId: string | null;
       plan: "free" | "starter" | "growth" | "pro";
       role: "superAdmin" | "owner";
+      /** Admin-panel access: superAdmin role OR verified OWNER_EMAIL match. */
+      isAdmin?: boolean;
       /** Personal display currency (ISO 4217) or null when never set. */
       displayCurrency?: string | null;
       /** Personal display timezone (IANA) or null when never set. Locked once set. */
@@ -29,6 +31,7 @@ declare module "next-auth" {
     teamId?: string | null;
     plan?: "free" | "starter" | "growth" | "pro";
     role?: "superAdmin" | "owner";
+    isAdmin?: boolean;
     displayCurrency?: string | null;
     timezone?: string | null;
     onboardingCompleted?: boolean;
@@ -41,6 +44,7 @@ declare module "next-auth/jwt" {
     teamId?: string | null;
     plan?: string;
     role?: string;
+    isAdmin?: boolean;
     displayCurrency?: string | null;
     timezone?: string | null;
     onboardingCompleted?: boolean;

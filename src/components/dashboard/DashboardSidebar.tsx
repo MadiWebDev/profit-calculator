@@ -28,6 +28,8 @@ interface NavItem {
    * on the platform role: a normal workspace owner is platform "user".
    */
   minTeamRole?: "admin" | "owner";
+  /** Site-operator only (superAdmin role or verified OWNER_EMAIL). */
+  adminOnly?: boolean;
   /** Extra sidebar-search terms beyond the label. */
   keywords?: string[];
 }
@@ -119,6 +121,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/dashboard/reviews", label: "Reviews", icon: Star, keywords: ["review", "rating", "testimonial", "feedback"] },
       { href: "/dashboard/settings/jobs", label: "Jobs", icon: Clock, minTeamRole: "admin", keywords: ["cron", "background jobs", "sync jobs"] },
       { href: "/dashboard/settings", label: "All Settings", icon: Settings },
+      { href: "/admin", label: "Admin Panel", icon: ShieldAlert, adminOnly: true, keywords: ["admin", "moderate", "reviews queue", "users", "blogs"] },
     ],
   },
 ];
@@ -138,6 +141,8 @@ interface DashboardSidebarProps {
   role?: UserRole;
   /** Team membership role (owner/admin/member/viewer) — gates nav items. */
   teamRole?: TeamRole | null;
+  /** Site-operator flag from the session — shows the Admin Panel item. */
+  isAdmin?: boolean;
   /**
    * Enable the desktop wide-collapse (expanded ↔ icon-only). Only the
    * desktop instance in the dashboard layout passes this — the mobile
@@ -153,6 +158,7 @@ export function DashboardSidebar({
   plan,
   role = "owner",
   teamRole = null,
+  isAdmin = false,
   collapsible = false,
 }: DashboardSidebarProps) {
   const pathname = usePathname();
@@ -286,7 +292,7 @@ export function DashboardSidebar({
     return NAV_GROUPS.map((g) => ({
       ...g,
       items: g.items.filter((item) => {
-        if (!isNavItemVisible(item, { platformRole: role, teamRole })) return false;
+        if (!isNavItemVisible(item, { platformRole: role, teamRole, isAdmin })) return false;
         if (q && !navItemMatchesQuery(item, q)) return false;
         return true;
       }),

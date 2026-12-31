@@ -24,6 +24,8 @@ export interface NavVisibilityItem {
    * "owner" = owner only. Undefined = every active member.
    */
   minTeamRole?: "admin" | "owner";
+  /** Site-operator only (superAdmin role or verified OWNER_EMAIL). */
+  adminOnly?: boolean;
   /** Extra search terms beyond the label (e.g. "invite" → Team). */
   keywords?: string[];
 }
@@ -33,9 +35,14 @@ export interface NavViewer {
   platformRole?: string | null;
   /** Team membership role, resolved fresh from the DB by the layout. */
   teamRole?: NavTeamRole | null;
+  /** Server-computed admin flag (superAdmin or verified OWNER_EMAIL). */
+  isAdmin?: boolean;
 }
 
 export function isNavItemVisible(item: NavVisibilityItem, viewer: NavViewer): boolean {
+  if (item.adminOnly) {
+    return viewer.isAdmin === true || viewer.platformRole === "superAdmin";
+  }
   if (!item.minTeamRole) return true;
   // The site operator keeps access to workspace-management pages.
   if (viewer.platformRole === "superAdmin") return true;

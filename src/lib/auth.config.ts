@@ -1,6 +1,7 @@
 import type { NextAuthConfig } from "next-auth";
 import { SESSION_ABSOLUTE_MAX_AGE_SEC, SESSION_UPDATE_AGE_SEC } from "@/lib/session-policy";
 import { sanitizeCallbackUrl } from "@/lib/post-login-redirect";
+import { verifyTwoFactorClearProof } from "@/lib/two-factor-clear-proof";
 
 /**
  * Edge-safe auth config — NO Node.js imports allowed here.
@@ -83,11 +84,16 @@ export const authConfig: NextAuthConfig = {
         return Response.redirect(new URL("/dashboard", nextUrl));
       }
 
-      // Protect admin panel — superAdmin only
+      // Protect admin panel — superAdmin role, or the verified
+      // OWNER_EMAIL account (isAdmin flag computed server-side in
+      // auth.ts against the DB; see owner-admin.ts). The flag rides
+      // the signed JWT so this edge check needs no DB; API routes
+      // and the admin layout re-check live, so a stale flag alone
+      // never grants data access.
       if (isAdminPage && isLoggedIn) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const role = (auth as any)?.user?.role;
-        if (role !== "superAdmin") {
+        const u = (auth as any)?.user;
+        if (u?.role !== "superAdmin" && u?.isAdmin !== true) {
           return Response.redirect(new URL("/dashboard", nextUrl));
         }
       }
@@ -102,16 +108,28 @@ export const authConfig: NextAuthConfig = {
      */
     async jwt({ token, user, trigger, session }) {
       // Session update() from the 2FA verify/setup pages clears the
-      // pending flags after a verified code (or trusted device).
-      // Honoured in the BASE callback so every runtime that re-encodes
-      // the cookie (middleware included) agrees on the cleared state —
-      // previously only auth.ts honoured it, so a middleware/session
-      // response built from the base config could re-issue a cookie
-      // still carrying twoFactorPending and bounce the user back.
+      // pending flags — but ONLY with a server-issued clear proof
+      // (two-factor-clear-proof.ts) minted after a real code/trusted/
+      // enable check. A bare { twoFactorPending: false } update clears
+      // nothing: honouring the client's word alone let a password-only
+      // pending session bypass 2FA with a crafted session update.
+      // Scope "pending" clears twoFactorPending only; scope "setup"
+      // (enable completion) may also clear twoFactorSetupRequired.
+      // Enforced in the BASE callback so every runtime that re-encodes
+      // the cookie (middleware included) agrees: a valid clear cannot
+      // be resurrected by a middleware re-encode, and no runtime can
+      // clear without proof. Verification is Web Crypto — edge-safe,
+      // fail-closed (missing secret/malformed/expired/wrong user or
+      // scope clears nothing and never throws).
       if (trigger === "update") {
-        const su = (session as { user?: { twoFactorPending?: boolean; twoFactorSetupRequired?: boolean } } | undefined)?.user;
-        if (su?.twoFactorPending === false) token.twoFactorPending = false;
-        if (su?.twoFactorSetupRequired === false) token.twoFactorSetupRequired = false;
+        const su = (session as { user?: { twoFactorPending?: boolean; twoFactorSetupRequired?: boolean; twoFactorClearProof?: unknown } } | undefined)?.user;
+        if (su?.twoFactorPending === false || su?.twoFactorSetupRequired === false) {
+          const scope = await verifyTwoFactorClearProof(su.twoFactorClearProof, token.id);
+          if (scope && su.twoFactorPending === false) token.twoFactorPending = false;
+          if (scope === "setup" && su.twoFactorSetupRequired === false) {
+            token.twoFactorSetupRequired = false;
+          }
+        }
       }
       // On initial sign-in, copy all custom fields from the user object into the token
       if (user) {
@@ -125,6 +143,11 @@ export const authConfig: NextAuthConfig = {
         token.onboardingCompleted = (user as Record<string, unknown>).onboardingCompleted as boolean | undefined;
         // S1: session revocation version + 2FA pending flag (see auth.ts).
         token.sessionVersion = (user as Record<string, unknown>).sessionVersion as number | undefined;
+        // Owner-admin flag (OWNER_EMAIL bootstrap): set only by the
+        // Node authorize/signIn paths after a DB emailVerified check,
+        // refreshed in auth.ts jwt(). Copied verbatim here so edge
+        // re-encodes preserve it; never settable via session update.
+        token.isAdmin = (user as Record<string, unknown>).isAdmin === true;
         token.twoFactorPending = (user as Record<string, unknown>).twoFactorPending as boolean | undefined;
         token.twoFactorSetupRequired = (user as Record<string, unknown>).twoFactorSetupRequired as boolean | undefined;
       }
@@ -144,6 +167,7 @@ export const authConfig: NextAuthConfig = {
         u.timezone = token.timezone ?? null;
         u.onboardingCompleted = token.onboardingCompleted ?? false;
         u.sessionVersion = token.sessionVersion;
+        u.isAdmin = token.isAdmin === true || token.role === "superAdmin";
         u.twoFactorPending = token.twoFactorPending;
         u.twoFactorSetupRequired = token.twoFactorSetupRequired;
       }

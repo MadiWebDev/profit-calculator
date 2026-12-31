@@ -33,6 +33,8 @@ const EnvSchema = z
     CRON_SECRET: z.string().min(16, "CRON_SECRET must be at least 16 chars").optional(),
 
     // ── Recommended (warn, don't fail) ─────────────────────────────────────
+    /** Owner admin bootstrap email (see src/lib/owner-admin.ts). */
+    OWNER_EMAIL: z.string().email().optional(),
     ENCRYPTION_KEY: z.string().min(32).optional(),
     RESEND_API_KEY: z.string().min(1).optional(),
     /** Svix signing secret for Resend delivery webhooks (Phase 2). Optional — the webhook route answers 503 without it. */

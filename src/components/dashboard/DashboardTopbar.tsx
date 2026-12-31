@@ -17,9 +17,10 @@ interface DashboardTopbarProps {
   plan?: UserPlan;
   role?: UserRole;
   teamRole?: TeamRole | null;
+  isAdmin?: boolean;
 }
 
-export function DashboardTopbar({ userName, userEmail, plan, role, teamRole }: DashboardTopbarProps) {
+export function DashboardTopbar({ userName, userEmail, plan, role, teamRole, isAdmin }: DashboardTopbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const pathname = usePathname();
 
@@ -67,7 +68,7 @@ export function DashboardTopbar({ userName, userEmail, plan, role, teamRole }: D
             >
               <X className="h-4 w-4" />
             </button>
-            <DashboardSidebar userName={userName} userEmail={userEmail} plan={plan} role={role} teamRole={teamRole} />
+            <DashboardSidebar userName={userName} userEmail={userEmail} plan={plan} role={role} teamRole={teamRole} isAdmin={isAdmin} />
           </div>
         </div>
       )}
