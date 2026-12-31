@@ -89,8 +89,9 @@ export function buildMetadata({
 /*                                                                     */
 /* Rules (schema-markup skill): schema must match visible content,     */
 /* no fabricated ratings/reviews/users, minimal purposeful markup.     */
-/* There is deliberately NO aggregateRating anywhere: GetProfitCalc    */
-/* has no verified review corpus to mark up.                           */
+/* aggregateRating appears ONLY via buildReviewsJsonLd below, built    */
+/* from real approved reviews, and is omitted entirely when there      */
+/* are none — never a seeded or fallback rating.                       */
 /* ------------------------------------------------------------------ */
 
 export const ORGANIZATION_ID = `${BASE_URL}/#organization`;
@@ -251,4 +252,73 @@ export function buildCalculatorJsonLd({
   // An FAQPage with no questions is invalid — omit it entirely.
   if (faqs.length > 0) graph.push(buildFaqJsonLd(faqs));
   return graph;
+}
+
+/** Structural shape of a public approved review (see src/lib/reviews.ts). */
+export interface ReviewSchemaInput {
+  rating: number;
+  title: string;
+  body: string;
+  displayName: string;
+  createdAt?: string | null;
+}
+
+/**
+ * AggregateRating + Review markup for the homepage, from REAL approved
+ * reviews only. Returns null when there are no approved reviews (or the
+ * aggregate is unusable), so no rating is ever marked up that a visitor
+ * cannot see in the "What sellers say" section. At most 5 individual
+ * reviews are included; callers pass the newest approved ones, matching
+ * the section's default sort.
+ */
+export function buildReviewsJsonLd(
+  aggregate: { count: number; average: number } | null | undefined,
+  reviews: ReviewSchemaInput[],
+) {
+  if (!aggregate || !Number.isFinite(aggregate.count) || aggregate.count <= 0) return null;
+  if (!Number.isFinite(aggregate.average) || aggregate.average < 1 || aggregate.average > 5) {
+    return null;
+  }
+  const ratingValue = Math.round(aggregate.average * 10) / 10;
+  const reviewEntries = reviews
+    .filter(
+      (r) =>
+        Number.isInteger(r.rating) &&
+        r.rating >= 1 &&
+        r.rating <= 5 &&
+        r.title.trim().length > 0 &&
+        r.body.trim().length > 0 &&
+        r.displayName.trim().length > 0,
+    )
+    .slice(0, 5)
+    .map((r) => ({
+      "@type": "Review",
+      author: { "@type": "Person", name: r.displayName.trim() },
+      ...(r.createdAt ? { datePublished: r.createdAt.slice(0, 10) } : {}),
+      name: r.title.trim(),
+      reviewBody: r.body.trim(),
+      reviewRating: {
+        "@type": "Rating",
+        ratingValue: r.rating,
+        bestRating: 5,
+        worstRating: 1,
+      },
+    }));
+  return {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "@id": SOFTWARE_ID,
+    name: SITE_NAME,
+    url: BASE_URL,
+    applicationCategory: "FinanceApplication",
+    operatingSystem: "Web",
+    aggregateRating: {
+      "@type": "AggregateRating",
+      ratingValue,
+      reviewCount: Math.floor(aggregate.count),
+      bestRating: 5,
+      worstRating: 1,
+    },
+    ...(reviewEntries.length > 0 ? { review: reviewEntries } : {}),
+  };
 }
