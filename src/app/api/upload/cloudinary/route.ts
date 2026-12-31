@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { isAdminSession } from "@/lib/admin-auth";
 import { v2 as cloudinary } from "cloudinary";
 import { logger } from "@/lib/logger";
 
@@ -26,8 +27,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Check admin role
-    const role = (session.user as SessionUser).role;
-    if (role !== "superAdmin") {
+    if (!(await isAdminSession(session))) {
       return NextResponse.json(
         { error: "Forbidden - Admin access required" },
         { status: 403 }
@@ -85,8 +85,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const role = (session.user as SessionUser).role;
-    if (role !== "superAdmin") {
+    if (!(await isAdminSession(session))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

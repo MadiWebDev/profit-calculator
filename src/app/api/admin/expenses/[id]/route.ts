@@ -3,20 +3,11 @@
  * DELETE /api/admin/expenses/[id] — delete a platform expense
  */
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
+import { requireSuperAdmin } from "@/lib/admin-auth";
 import { connectDB } from "@/lib/db";
 import PlatformExpenseModel, {
   type PlatformExpenseCategory,
 } from "@/models/PlatformExpense";
-
-async function requireSuperAdmin() {
-  const session = await auth();
-  if (!session?.user) return null;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const role = (session.user as any).role;
-  if (role !== "superAdmin") return null;
-  return session;
-}
 
 const CATEGORIES: PlatformExpenseCategory[] = [
   "hosting",

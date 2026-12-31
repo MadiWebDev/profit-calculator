@@ -3,19 +3,10 @@
  * PATCH /api/admin/users — update a user's role or plan
  */
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
+import { requireSuperAdmin } from "@/lib/admin-auth";
 import { connectDB } from "@/lib/db";
 import UserModel from "@/models/User";
 import TeamModel from "@/models/Team";
-
-async function requireSuperAdmin() {
-  const session = await auth();
-  if (!session?.user) return null;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const role = (session.user as any).role;
-  if (role !== "superAdmin") return null;
-  return session;
-}
 
 // ── GET /api/admin/users ──────────────────────────────────────────────────────
 export async function GET(req: Request) {

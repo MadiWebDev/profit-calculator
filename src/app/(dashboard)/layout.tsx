@@ -143,6 +143,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
     email?: string | null;
     plan?: UserPlan;
     role?: UserRole;
+    isAdmin?: boolean;
     teamRole?: string | null;
     teamId?: string | null;
   };
@@ -236,6 +237,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
             plan={plan}
             role={role}
             teamRole={teamRole}
+            isAdmin={user.isAdmin === true}
             collapsible
           />
         </div>
@@ -263,6 +265,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
             plan={plan}
             role={role}
             teamRole={teamRole}
+            isAdmin={user.isAdmin === true}
           />
 
           {/* Desktop topbar strip */}

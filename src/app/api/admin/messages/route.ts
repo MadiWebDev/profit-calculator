@@ -4,7 +4,7 @@
  */
 import { NextResponse } from "next/server";
 import mongoose from "mongoose";
-import { auth } from "@/lib/auth";
+import { requireSuperAdmin } from "@/lib/admin-auth";
 import { connectDB } from "@/lib/db";
 import SupportMessageModel from "@/models/SupportMessage";
 import { logAdminAudit } from "@/lib/audit";
@@ -16,15 +16,6 @@ import {
   serializeMessage,
   MESSAGE_STATUSES,
 } from "@/lib/admin-messages";
-
-async function requireSuperAdmin() {
-  const session = await auth();
-  if (!session?.user) return null;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const role = (session.user as any).role;
-  if (role !== "superAdmin") return null;
-  return session;
-}
 
 // ── GET /api/admin/messages ───────────────────────────────────────────────────
 export async function GET(req: Request) {

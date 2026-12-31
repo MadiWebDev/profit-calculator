@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
+import { isAdminSession } from "@/lib/admin-auth";
 import Link from "next/link";
 import { Calculator, Users, LogOut, LayoutDashboard, FileText, Megaphone, Mail, BarChart3, Star } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -14,9 +15,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const session = await auth();
   if (!session?.user) redirect("/auth/login");
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const role = (session.user as any).role;
-  if (role !== "superAdmin") redirect("/dashboard");
+  // superAdmin role OR verified OWNER_EMAIL account (live DB check).
+  if (!(await isAdminSession(session))) redirect("/dashboard");
 
   return (
     <div className="flex h-screen overflow-hidden bg-[var(--color-background)]">

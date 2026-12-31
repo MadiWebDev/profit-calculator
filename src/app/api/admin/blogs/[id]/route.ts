@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { isAdminSession } from "@/lib/admin-auth";
 import { connectDB } from "@/lib/db";
 import Blog from "@/models/Blog";
 import mongoose from "mongoose";
@@ -22,8 +23,7 @@ export async function GET(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const role = (session.user as SessionUser).role;
-    if (role !== "superAdmin") {
+    if (!(await isAdminSession(session))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -65,8 +65,7 @@ export async function PUT(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const role = (session.user as SessionUser).role;
-    if (role !== "superAdmin") {
+    if (!(await isAdminSession(session))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -128,8 +127,7 @@ export async function DELETE(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const role = (session.user as SessionUser).role;
-    if (role !== "superAdmin") {
+    if (!(await isAdminSession(session))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
